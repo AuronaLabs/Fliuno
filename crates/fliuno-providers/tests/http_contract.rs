@@ -1133,11 +1133,17 @@ fn inline_media_is_dispatched_in_order_to_each_model_api() {
             }
         };
         let before = peer.requests().len();
-        make(65536)
+        // Measure and enforce the limit within the same prompt profile.
+        // A larger budget would select the full prompt and change the body.
+        make(8 * 1024)
             .next_classified(&task, &tools, &cancellation)
             .unwrap();
         let wire = peer.requests();
         let exact: u32 = wire[before].headers["content-length"].parse().unwrap();
+        assert!(
+            exact < 8 * 1024,
+            "fixture must stay under the measurement budget"
+        );
         make(exact)
             .next_classified(&task, &tools, &cancellation)
             .unwrap();
