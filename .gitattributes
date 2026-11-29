@@ -1,0 +1,2 @@
+# Embedded prompts share the same request bytes and budget on every platform.
+crates/fliuno-core/prompts/*.md text eol=lf

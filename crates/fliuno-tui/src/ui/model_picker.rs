@@ -13,6 +13,11 @@ pub(super) struct Picker {
     profiles: Option<ModelProfileList>,
     default: Option<ModelProfileDefault>,
     saved: bool,
+    language: Language,
+    reasoning: bool,
+    open_active_effort: bool,
+    effort_loading: bool,
+    effort: Option<(ModelProfileEditView, usize)>,
     editable: bool,
     connection_editable: bool,
     connection: Option<Box<super::model_connection::Panel>>,
@@ -25,13 +30,18 @@ pub(super) struct Picker {
 }
 
 impl Picker {
-    pub(super) fn new(origin: CommandOrigin) -> Self {
+    pub(super) fn new(origin: CommandOrigin, language: Language) -> Self {
         Self {
             origin,
             supplier_settings: None,
             profiles: None,
             default: None,
             saved: false,
+            language,
+            reasoning: false,
+            open_active_effort: false,
+            effort_loading: false,
+            effort: None,
             editable: false,
             connection_editable: false,
             connection: None,
@@ -44,8 +54,27 @@ impl Picker {
         }
     }
 
+    pub(super) fn for_effort(origin: CommandOrigin, language: Language) -> Self {
+        let mut picker = Self::new(origin, language);
+        picker.open_active_effort = true;
+        picker
+    }
+
+    pub(super) fn take_active_effort_request(&mut self) -> Option<Request> {
+        if !std::mem::take(&mut self.open_active_effort) || !self.reasoning {
+            return None;
+        }
+        let profiles = self.profiles.as_ref()?;
+        let profile = profiles.profiles.get(self.index)?;
+        self.effort_loading = true;
+        Some(Request::EditModel(ModelProfileEditGetParams {
+            profile: profile.profile.clone(),
+            discover_reasoning: true,
+        }))
+    }
+
     pub(super) fn settings(origin: CommandOrigin, browse: bool, language: Language) -> Self {
-        let mut picker = Self::new(origin);
+        let mut picker = Self::new(origin, language);
         picker.supplier_settings = Some(Box::new(super::supplier_settings::Panel::new(
             browse, language,
         )));
@@ -78,6 +107,7 @@ impl Picker {
     ) {
         self.default = default;
         self.editable = features.edit;
+        self.reasoning = features.reasoning;
         self.connection_editable = features.connection;
         self.index = profiles
             .profiles
@@ -95,7 +125,7 @@ impl Picker {
     ) {
         let panel = self
             .connection
-            .get_or_insert_with(|| Box::new(super::model_connection::Panel::new()));
+            .get_or_insert_with(|| Box::new(super::model_connection::Panel::new(self.language)));
         panel.opened(target, view);
     }
 
@@ -125,7 +155,26 @@ impl Picker {
     }
 
     pub(super) fn edit_opened(&mut self, view: ModelProfileEditView) {
-        self.editor = Some(super::model_edit::Panel::new(view));
+        if std::mem::take(&mut self.effort_loading) {
+            let live = self
+                .profiles
+                .as_ref()
+                .map(|list| &list.active)
+                .filter(|active| active.profile == view.profile.profile);
+            let selected = live
+                .unwrap_or(&view.profile)
+                .reasoning_effort
+                .as_deref()
+                .and_then(|effort| {
+                    view.configurable_efforts
+                        .iter()
+                        .position(|item| item == effort)
+                })
+                .map_or(0, |index| index + 1);
+            self.effort = Some((view, selected));
+        } else {
+            self.editor = Some(super::model_edit::Panel::new(view, self.language));
+        }
     }
 
     pub(super) fn edit_saved(&mut self, view: ModelProfileEditView) {
@@ -164,18 +213,23 @@ impl Picker {
         if let Some(panel) = &self.connection {
             return panel.title();
         }
-        self.editor
-            .as_ref()
-            .map_or("Switch model", super::model_edit::Panel::title)
+        if self.effort.is_some() {
+            return self.language.text("Thinking depth", "思考强度");
+        }
+        self.editor.as_ref().map_or_else(
+            || self.language.text("Switch model", "切换模型"),
+            super::model_edit::Panel::title,
+        )
     }
 
     pub(super) fn actions(&self) -> &'static str {
         if self.editing_suppliers() {
             ""
         } else if self.editor.is_some() || self.connection.is_some() {
-            "Esc Back"
+            self.language.text("Esc Back", "Esc 返回")
         } else {
-            "↑/↓ Move  ·  Esc back"
+            self.language
+                .text("↑/↓ Move  ·  Esc Back", "↑↓ 选择  ·  Esc 返回")
         }
     }
 
@@ -190,6 +244,7 @@ impl Picker {
     }
 
     pub(super) fn failed(&mut self, error: String) {
+        self.effort_loading = false;
         if let Some(panel) = &mut self.supplier_settings {
             panel.failed(error);
             return;
@@ -208,18 +263,46 @@ impl Picker {
     }
 
     fn status(&self) -> Option<String> {
+        if self.effort_loading {
+            return Some(
+                self.language
+                    .text(
+                        "Checking available thinking levels…",
+                        "正在查询可用的思考档位…",
+                    )
+                    .into(),
+            );
+        }
         if self.edit_saved {
-            return Some("Profile saved. Enter to use it now.".into());
+            return Some(
+                self.language
+                    .text(
+                        "Model settings saved. Press Enter to use them.",
+                        "模型设置已保存，按 Enter 立即使用。",
+                    )
+                    .into(),
+            );
         }
         if self.saved {
-            return Some("Startup default saved. Active model unchanged.".into());
+            return Some(
+                self.language
+                    .text(
+                        "Default saved for next launch.",
+                        "已设为下次启动时使用的模型。",
+                    )
+                    .into(),
+            );
         }
         let profile = &self.profiles.as_ref()?.profiles.get(self.index)?.profile;
         if self.pending.as_ref() == Some(profile) {
-            return Some("Checking the model connection…".into());
+            return Some(
+                self.language
+                    .text("Checking the model connection…", "正在检查模型连接…")
+                    .into(),
+            );
         }
         let (checked, status) = self.checked.as_ref()?;
-        (checked == profile).then(|| describe_check(status))
+        (checked == profile).then(|| describe_check(status, self.language))
     }
 
     pub(super) fn return_layer(&self) -> Layer {
@@ -247,6 +330,9 @@ impl Picker {
         }
         if let Some(editor) = &self.editor {
             return editor.preferred_height();
+        }
+        if let Some((view, _)) = &self.effort {
+            return view.configurable_efforts.len().min(8) as u16 + 6;
         }
         let models = self
             .profiles
@@ -276,32 +362,78 @@ impl Picker {
             editor.draw(frame, body, palette);
             return;
         }
+        let language = self.language;
+        if let Some((view, index)) = &self.effort {
+            let [rows, footer] =
+                Layout::vertical([Constraint::Min(1), Constraint::Length(2)]).areas(body);
+            let choices = std::iter::once(
+                language
+                    .text("Let the service choose", "由服务决定")
+                    .to_owned(),
+            )
+            .chain(
+                view.configurable_efforts
+                    .iter()
+                    .map(|effort| reasoning_label(language, effort)),
+            )
+            .collect();
+            render_list(frame, rows, choices, *index, palette.choice);
+            let hint = self.error.as_deref().unwrap_or(language.text(
+                "Enter Apply until restart  ·  Esc Back",
+                "Enter 本次运行生效  ·  Esc 返回",
+            ));
+            frame.render_widget(Paragraph::new(hint).wrap(Wrap { trim: true }), footer);
+            return;
+        }
         let Some(profiles) = &self.profiles else {
-            let text = self.error.as_deref().unwrap_or("Loading model profiles…");
+            let text = self
+                .error
+                .as_deref()
+                .unwrap_or(language.text("Loading models…", "正在加载模型…"));
             render_text(frame, body, text, 0);
             return;
         };
         if profiles.profiles.is_empty() {
             let help = if self.connection_editable {
-                "No model profiles. Ctrl+N Add profile"
+                language.text(
+                    "No models yet. Ctrl+N Add one",
+                    "还没有模型，按 Ctrl+N 添加",
+                )
             } else {
-                "Configure a live model in config.toml."
+                language.text(
+                    "Set up a model in config.toml.",
+                    "请先在 config.toml 里配置模型。",
+                )
             };
             render_text(frame, body, help, 0);
             return;
         }
         let help = if self.default.is_some() {
-            "Enter Use now   F5 Check   Ctrl+S Default"
+            language.text(
+                "Enter Use   F5 Check   Ctrl+S Set default",
+                "Enter 使用   F5 检查连接   Ctrl+S 设为默认",
+            )
         } else {
-            "Enter Use now   F5 Check"
+            language.text("Enter Use   F5 Check", "Enter 使用   F5 检查连接")
         };
         let mut lines = vec![Line::styled(help, palette.quiet)];
         if self.editable {
-            lines.push(Line::styled("F2 Edit profile", palette.quiet));
+            let hint = if self.reasoning {
+                language.text(
+                    "F2 Edit model   F6 Thinking depth",
+                    "F2 编辑模型   F6 切换思考强度",
+                )
+            } else {
+                language.text("F2 Edit model", "F2 编辑模型")
+            };
+            lines.push(Line::styled(hint, palette.quiet));
         }
         if self.connection_editable {
             lines.push(Line::styled(
-                "F4 Connection   Ctrl+N Add profile",
+                language.text(
+                    "F4 Connection   Ctrl+N Add model",
+                    "F4 编辑连接   Ctrl+N 添加模型",
+                ),
                 palette.quiet,
             ));
         }
@@ -326,9 +458,9 @@ impl Picker {
                     .is_some_and(|default| default.profile == entry.profile);
                 let pending = active && *entry != profiles.active;
                 let role = match (active && !pending, default) {
-                    (true, true) => " [now/default]",
-                    (true, false) => " [now]",
-                    (false, true) => " [default]",
+                    (true, true) => language.text(" [now/default]", " [当前／默认]"),
+                    (true, false) => language.text(" [now]", " [当前]"),
+                    (false, true) => language.text(" [default]", " [默认]"),
                     _ => "",
                 };
                 let model = clean(&entry.model).replace('\n', " ");
@@ -337,7 +469,11 @@ impl Picker {
                     .as_deref()
                     .map_or_else(String::new, |effort| format!("  ·  {}", clean(effort)));
                 // Keep the model ID visible on narrow terminals; the profile state still leads.
-                let pending = if pending { " [saved]" } else { "" };
+                let pending = if pending {
+                    language.text(" [saved]", " [已保存]")
+                } else {
+                    ""
+                };
                 format!("{id}{role}{pending}  ·  {model}{effort}")
             })
             .collect();
@@ -390,6 +526,46 @@ impl App {
             }
             return;
         }
+        if let Some((view, index)) = &mut picker.effort {
+            if self.busy || key.kind == KeyEventKind::Release {
+                return;
+            }
+            step(key.code, index, view.configurable_efforts.len() + 1);
+            if key.kind == KeyEventKind::Press {
+                match key.code {
+                    KeyCode::Esc => {
+                        picker.effort = None;
+                        picker.error = None;
+                    }
+                    KeyCode::Enter => {
+                        let params = ModelProfileSelectParams {
+                            profile: view.profile.profile.clone(),
+                            reload: false,
+                            settings_revision: Some(view.revision.clone()),
+                            reasoning_override: Some(
+                                index
+                                    .checked_sub(1)
+                                    .and_then(|index| view.configurable_efforts.get(index))
+                                    .map_or("default", String::as_str)
+                                    .into(),
+                            ),
+                        };
+                        picker.error = None;
+                        if !self.send(worker, Request::SelectModel(params))
+                            && let Layer::ModelPicker(picker) = &mut self.layer
+                        {
+                            picker.failed(
+                                self.language
+                                    .text("Connection unavailable", "暂时连不上服务")
+                                    .into(),
+                            );
+                        }
+                    }
+                    _ => (),
+                }
+            }
+            return;
+        }
         if key.code == KeyCode::Esc && (!self.busy || picker.pending.is_some()) {
             self.layer = picker.return_layer();
             return;
@@ -403,7 +579,9 @@ impl App {
             && key.code == KeyCode::Char('n')
             && key.modifiers.contains(KeyModifiers::CONTROL)
         {
-            picker.connection = Some(Box::new(super::model_connection::Panel::new()));
+            picker.connection = Some(Box::new(super::model_connection::Panel::new(
+                picker.language,
+            )));
             picker.error = None;
             picker.edit_saved = false;
             picker.saved = false;
@@ -442,12 +620,16 @@ impl App {
                 }
                 return;
             }
-            if key.code == KeyCode::F(2) && picker.editable {
+            if (key.code == KeyCode::F(2) && picker.editable)
+                || (key.code == KeyCode::F(6) && picker.reasoning)
+            {
+                picker.effort_loading = key.code == KeyCode::F(6);
                 picker.error = None;
                 picker.saved = false;
                 picker.edit_saved = false;
                 let params = ModelProfileEditGetParams {
                     profile: profile.profile.clone(),
+                    discover_reasoning: picker.effort_loading,
                 };
                 if !self.send(worker, Request::EditModel(params))
                     && let Layer::ModelPicker(picker) = &mut self.layer
@@ -495,6 +677,8 @@ impl App {
                 let params = ModelProfileSelectParams {
                     profile: profile.profile.clone(),
                     reload: profile.profile == profiles.active.profile,
+                    reasoning_override: None,
+                    settings_revision: None,
                 };
                 if !self.send(worker, Request::SelectModel(params))
                     && let Layer::ModelPicker(picker) = &mut self.layer
@@ -506,40 +690,91 @@ impl App {
     }
 }
 
-fn describe_check(check: &ModelConnectionCheck) -> String {
+pub(super) fn reasoning_label(language: Language, effort: &str) -> String {
+    let translated = match effort {
+        "none" => "不启用",
+        "minimal" => "极低",
+        "low" => "低",
+        "medium" => "中",
+        "high" => "高",
+        "xhigh" => "很高",
+        "max" => "最高",
+        _ => return clean(effort),
+    };
+    match language {
+        Language::English => clean(effort),
+        Language::SimplifiedChinese => format!("{translated} ({effort})"),
+    }
+}
+
+fn describe_check(check: &ModelConnectionCheck, language: Language) -> String {
     if check.configuration == ModelConfigurationStatus::Invalid {
         return check
             .configuration_issue
             .as_deref()
             .map(clean)
-            .unwrap_or_else(|| "Invalid model configuration".into());
+            .unwrap_or_else(|| {
+                language
+                    .text("Invalid model configuration", "模型配置有误")
+                    .into()
+            });
     }
     if check.credentials == ModelCredentialsStatus::Unavailable {
-        return "Cannot read the configured API key.".into();
+        return language
+            .text(
+                "Cannot read the configured API key.",
+                "读取不了已配置的 API 密钥。",
+            )
+            .into();
     }
     if check.catalog_access == ModelCatalogAccess::Unauthorized {
-        return "API key rejected by the model catalog.".into();
+        return language
+            .text(
+                "API key rejected by the model catalog.",
+                "服务拒绝了 API 密钥，请检查是否填对。",
+            )
+            .into();
     }
     if check.catalog_access == ModelCatalogAccess::Forbidden {
-        return "The API key cannot access the model catalog.".into();
+        return language
+            .text(
+                "The API key cannot access the model catalog.",
+                "这条密钥没有查看模型列表的权限。",
+            )
+            .into();
     }
     match (check.catalog, check.model_presence) {
-        (ModelCatalogStatus::Available, ModelPresence::Present) => {
-            "Catalog reachable. This model is listed."
+        (ModelCatalogStatus::Available, ModelPresence::Present) => language.text(
+            "Catalog reachable. This model is listed.",
+            "连接正常，列表中有这个模型。",
+        ),
+        (ModelCatalogStatus::Available, ModelPresence::NotListed) => language.text(
+            "Catalog reachable. This model was not listed.",
+            "连接正常，但列表中没找到这个模型。",
+        ),
+        (ModelCatalogStatus::Available, ModelPresence::Incomplete) => language.text(
+            "Catalog reachable. Model presence could not be confirmed.",
+            "能连上服务，但还不能确认这个模型是否可用。",
+        ),
+        (ModelCatalogStatus::Available, _) => language.text(
+            "Catalog reachable. No model ID configured.",
+            "连接正常，还没填写模型 ID。",
+        ),
+        (ModelCatalogStatus::Unavailable, _) => language.text(
+            "This endpoint does not expose a model catalog.",
+            "这个地址没有提供模型列表。",
+        ),
+        (ModelCatalogStatus::TimedOut, _) => {
+            language.text("Model catalog timed out.", "获取模型列表超时了。")
         }
-        (ModelCatalogStatus::Available, ModelPresence::NotListed) => {
-            "Catalog reachable. This model was not listed."
-        }
-        (ModelCatalogStatus::Available, ModelPresence::Incomplete) => {
-            "Catalog reachable. Model presence could not be confirmed."
-        }
-        (ModelCatalogStatus::Available, _) => "Catalog reachable. No model ID configured.",
-        (ModelCatalogStatus::Unavailable, _) => "This endpoint does not expose a model catalog.",
-        (ModelCatalogStatus::TimedOut, _) => "Model catalog timed out.",
-        (ModelCatalogStatus::InvalidResponse, _) => {
-            "The model catalog returned an invalid response."
-        }
-        _ => "Could not reach the model catalog.",
+        (ModelCatalogStatus::InvalidResponse, _) => language.text(
+            "The model catalog returned an invalid response.",
+            "服务返回的模型列表格式不正确。",
+        ),
+        _ => language.text(
+            "Could not reach the model catalog.",
+            "暂时无法获取模型列表。",
+        ),
     }
     .into()
 }

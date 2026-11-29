@@ -30,6 +30,7 @@ pub(super) enum CommandAction {
     Shortcut(KeyCode),
     NewConversation,
     ModelProfiles,
+    ModelEffort,
     SupplierSettings,
     Language,
     ReadRules,
@@ -37,7 +38,9 @@ pub(super) enum CommandAction {
     ProjectGuide,
     ProjectReview,
     TogglePlan,
+    ToggleProjectTools,
     Help,
+    Updates,
 }
 
 pub(super) struct Command {

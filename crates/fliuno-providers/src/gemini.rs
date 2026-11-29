@@ -68,8 +68,14 @@ impl GeminiProvider {
         tools: &[ToolSpec],
         streaming: bool,
     ) -> Result<Value, ModelError> {
-        let mut body =
-            request(&self.model, task, tools, streaming).map_err(ModelError::NotDispatched)?;
+        let mut body = request(
+            &self.model,
+            task,
+            tools,
+            streaming,
+            self.http.compact_agent_prompt(),
+        )
+        .map_err(ModelError::NotDispatched)?;
         if let Some(output) = self.http.max_output_tokens() {
             body["generation_config"]["max_output_tokens"] = json!(output);
         }
@@ -303,10 +309,18 @@ fn flush_model_content(contents: &mut Vec<Value>, parts: &mut Vec<Value>) {
     push_count_content(contents, "model", std::mem::take(parts));
 }
 
-fn request(model: &str, task: &Task, tools: &[ToolSpec], streaming: bool) -> Result<Value, String> {
+fn request(
+    model: &str,
+    task: &Task,
+    tools: &[ToolSpec],
+    streaming: bool,
+    compact_prompt: bool,
+) -> Result<Value, String> {
     let mut input = Vec::new();
     let mut call_names = BTreeMap::new();
-    if let Some(history) = fliuno_core::task_context_prompt(task).map_err(|e| e.to_string())? {
+    let prompt = fliuno_core::model_request_prompt(task, tools, compact_prompt)
+        .map_err(|error| error.to_string())?;
+    if let Some(history) = prompt.history {
         input.push(user_input(history));
     }
     for message in &task.messages {
@@ -349,7 +363,7 @@ fn request(model: &str, task: &Task, tools: &[ToolSpec], streaming: bool) -> Res
         "model":model,
         "store":false,
         "input":input,
-        "system_instruction":fliuno_core::agent_instructions(),
+        "system_instruction":prompt.instructions,
         "tools":tools.iter().map(|tool| json!({
             "type":"function",
             "name":tool.name,

@@ -1,7 +1,7 @@
 """Verify an installed binary pair against a profile created by a stable release."""
 from argparse import ArgumentParser
 from contextlib import contextmanager
-from hashlib import sha256
+from hashlib import file_digest
 import json
 from pathlib import Path
 import re
@@ -38,9 +38,21 @@ def download(tag, platform, directory):
     with urlopen(f"{base}/SHA256SUMS.txt", timeout=30) as response:
         manifest = dict(line.split()[::-1] for line in response.read().decode("ascii").splitlines())
     bundle = directory / name
-    with urlopen(f"{base}/{name}", timeout=60) as response, bundle.open("wb") as output:
-        shutil.copyfileobj(response, output)
-    assert sha256(bundle.read_bytes()).hexdigest() == manifest[name]
+    def verified_asset(filename):
+        asset = directory / filename
+        with urlopen(f"{base}/{filename}", timeout=60) as response, asset.open("wb") as output:
+            shutil.copyfileobj(response, output)
+        with asset.open("rb") as contents:
+            digest = file_digest(contents, "sha256").hexdigest()
+        if digest != manifest[filename]:
+            raise ValueError(f"SHA-256 mismatch: {filename}")
+        return asset
+
+    bundle = verified_asset(name)
+    if platform == "windows":
+        verified_asset(prefix + ".msi")
+    else:
+        verified_asset(f"fliuno-{tag}-linux-amd64.deb")
     with (zipfile.ZipFile(bundle) if platform == "windows" else tarfile.open(bundle)) as archive:
         for executable in ("fliuno", "fliuno-app-server"):
             file = executable + suffix

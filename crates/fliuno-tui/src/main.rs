@@ -8,6 +8,7 @@ mod recovery;
 mod service;
 mod task_browser;
 mod ui;
+mod updates;
 
 use crossterm::{
     cursor::Show,
@@ -38,6 +39,21 @@ fn launch() -> Result<(), String> {
     match parse()? {
         Entry::Help => println!("{}", options::HELP),
         Entry::Version => println!("fliuno {}", env!("CARGO_PKG_VERSION")),
+        Entry::CheckUpdate => {
+            println!("Current version: {}", updates::CURRENT);
+            println!(
+                "Executable: {}",
+                std::env::current_exe()
+                    .map_err(|error| error.to_string())?
+                    .display()
+            );
+            let status = updates::check()?;
+            println!("{}", status.summary());
+            if let Some(asset) = status.recommended_asset() {
+                println!("Suggested package: {asset}");
+            }
+            println!("Release page: {}", status.page());
+        }
         Entry::InitConfig(path) => {
             fliuno_config::initialize(&path)
                 .map_err(|error| format!("Cannot create {}: {error}", path.display()))?;
@@ -118,7 +134,9 @@ fn run(options: Options, screen: &mut Screen) -> io::Result<()> {
     let worker = service::Worker::spawn(options)?;
     let mut redraw = true;
     'running: loop {
-        if app.drain(&worker) || redraw {
+        let updated = app.drain(&worker);
+        let animated = app.animate(std::time::Instant::now());
+        if updated || animated || redraw {
             screen.draw(|frame| app.draw(frame))?;
             redraw = false;
         }

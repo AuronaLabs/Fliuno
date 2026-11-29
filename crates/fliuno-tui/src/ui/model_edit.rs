@@ -1,4 +1,7 @@
-use super::{clean, palette::Palette, render_list, setup_catalog::Catalog, step};
+use super::{
+    Language, LanguageText, clean, model_picker::reasoning_label, palette::Palette, render_list,
+    setup_catalog::Catalog, step,
+};
 use crate::{editor::Editor, service::Request};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use fliuno_protocol::{
@@ -23,6 +26,7 @@ enum Mode {
 }
 
 pub(super) struct Panel {
+    language: Language,
     view: ModelProfileEditView,
     model: Editor,
     effort: Option<String>,
@@ -34,10 +38,11 @@ pub(super) struct Panel {
 }
 
 impl Panel {
-    pub fn new(view: ModelProfileEditView) -> Self {
+    pub fn new(view: ModelProfileEditView, language: Language) -> Self {
         let mut model = Editor::default();
         let _ = model.insert(&clean(&view.profile.model).replace('\n', " "), MODEL_LIMIT);
         Self {
+            language,
             effort: view.profile.reasoning_effort.clone(),
             view,
             model,
@@ -51,9 +56,13 @@ impl Panel {
 
     pub fn title(&self) -> &'static str {
         match self.mode {
-            Mode::Fields => "Edit model profile",
-            Mode::Catalog => "Browse provider models",
-            Mode::Effort => "Set reasoning effort",
+            Mode::Fields => self.language.text("Edit model profile", "编辑模型"),
+            Mode::Catalog => self
+                .language
+                .text("Browse provider models", "从服务获取模型"),
+            Mode::Effort => self
+                .language
+                .text("Set reasoning effort", "选择默认思考强度"),
         }
     }
 
@@ -175,7 +184,11 @@ impl Panel {
         match key.code {
             KeyCode::Char('s') if ctrl && pressed => {
                 if self.model.text().trim().is_empty() {
-                    self.error = Some("Enter a model ID.".into());
+                    self.error = Some(
+                        self.language
+                            .text("Enter a model ID.", "请填写模型 ID。")
+                            .into(),
+                    );
                     return None;
                 }
                 self.error = None;
@@ -215,11 +228,18 @@ impl Panel {
     }
 
     pub fn draw(&self, frame: &mut Frame<'_>, body: Rect, palette: &Palette) {
+        let language = self.language;
         let help = match self.mode {
-            Mode::Fields => "F5 Browse   F3 Reasoning   Ctrl+S Save",
-            Mode::Catalog if self.catalog.cursor().is_some() => "Enter Pick   F5 Reload   F6 More",
-            Mode::Catalog => "Enter Pick   F5 Reload",
-            Mode::Effort => "↑/↓ Move   Enter Apply",
+            Mode::Fields => language.text(
+                "F5 Browse   F3 Reasoning   Ctrl+S Save",
+                "F5 获取模型   F3 思考强度   Ctrl+S 保存",
+            ),
+            Mode::Catalog if self.catalog.cursor().is_some() => language.text(
+                "Enter Pick   F5 Reload   F6 More",
+                "Enter 选用   F5 刷新   F6 下一页",
+            ),
+            Mode::Catalog => language.text("Enter Pick   F5 Reload", "Enter 选用   F5 刷新"),
+            Mode::Effort => language.text("↑/↓ Move   Enter Apply", "↑↓ 选择   Enter 确定"),
         };
         let mut lines = vec![Line::styled(help, palette.quiet)];
         if let Some(error) = &self.error {
@@ -249,9 +269,13 @@ impl Panel {
                     header,
                 );
                 draw_field(frame, input, &self.model, "Model ID", palette);
-                let effort = self.effort.as_deref().unwrap_or("provider default");
+                let effort = self.effort.as_deref().map_or_else(
+                    || language.text("provider default", "由服务决定").into(),
+                    |effort| reasoning_label(language, effort),
+                );
+                let label = language.text("Reasoning: ", "思考强度：");
                 frame.render_widget(
-                    Paragraph::new(format!("Reasoning: {effort}")).wrap(Wrap { trim: true }),
+                    Paragraph::new(format!("{label}{effort}")).wrap(Wrap { trim: true }),
                     fields,
                 );
             }
@@ -259,7 +283,7 @@ impl Panel {
                 let status = if self.error.is_some() {
                     ""
                 } else {
-                    self.catalog.status(self.search.text())
+                    self.catalog.localized_status(self.search.text(), language)
                 };
                 let has_status = !status.is_empty();
                 let status = Paragraph::new(status)
@@ -276,16 +300,27 @@ impl Panel {
                     Constraint::Min(0),
                 ])
                 .areas(main);
-                draw_field(frame, input, &self.search, "Search model IDs", palette);
+                draw_field(
+                    frame,
+                    input,
+                    &self.search,
+                    language.text("Search model IDs", "搜索模型 ID"),
+                    palette,
+                );
                 frame.render_widget(status, status_area);
                 self.catalog
                     .draw(frame, list, self.search.text(), palette.choice);
             }
             Mode::Effort => {
-                let levels = std::iter::once("Provider default")
-                    .chain(self.view.configurable_efforts.iter().map(String::as_str))
-                    .map(str::to_owned)
-                    .collect();
+                let levels =
+                    std::iter::once(language.text("Provider default", "由服务决定").to_owned())
+                        .chain(
+                            self.view
+                                .configurable_efforts
+                                .iter()
+                                .map(|effort| reasoning_label(language, effort)),
+                        )
+                        .collect();
                 render_list(frame, main, levels, self.effort_index, palette.choice);
             }
         }

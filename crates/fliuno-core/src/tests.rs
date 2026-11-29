@@ -79,12 +79,7 @@ fn planning_task_binds_restricted_tools_and_rejects_fabricated_write_calls() {
             Some(options),
         )
         .unwrap();
-    assert!(
-        task_context_prompt(&task)
-            .unwrap()
-            .unwrap()
-            .contains("Planning mode is active")
-    );
+    assert!(task_context_prompt(&task).unwrap().is_none());
     assert!(matches!(
         kernel.create_task_with_key(&session.id, "plan the report", Some("plan")),
         Err(Error::Conflict(_))

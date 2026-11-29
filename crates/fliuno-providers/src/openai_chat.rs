@@ -62,11 +62,11 @@ impl ChatProvider {
     }
 
     fn request(&self, task: &Task, tools: &[ToolSpec], streaming: bool) -> Result<Value, String> {
-        let mut messages =
-            vec![json!({"role":"system","content":fliuno_core::agent_instructions()})];
-        if let Some(history) =
-            fliuno_core::task_context_prompt(task).map_err(|error| error.to_string())?
-        {
+        let prompt =
+            fliuno_core::model_request_prompt(task, tools, self.http.compact_agent_prompt())
+                .map_err(|error| error.to_string())?;
+        let mut messages = vec![json!({"role":"system","content":prompt.instructions})];
+        if let Some(history) = prompt.history {
             messages.push(json!({"role":"user","content":history}));
         }
         for message in &task.messages {

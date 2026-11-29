@@ -5026,6 +5026,20 @@
         "reload": {
           "description": "Explicitly load the saved config even when this profile is already active.",
           "type": "boolean"
+        },
+        "reasoningOverride": {
+          "description": "Override the saved effort for this running workbench. \"default\" leaves\nthe request effort unset; \"none\" is an explicit provider setting.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "settingsRevision": {
+          "description": "Binds an override to the settings revision shown in its picker.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -5044,6 +5058,10 @@
             "string",
             "null"
           ]
+        },
+        "discoverReasoning": {
+          "description": "When true, consult the provider's catalog without issuing a generation request.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false,

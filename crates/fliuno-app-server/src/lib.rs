@@ -619,6 +619,7 @@ impl RpcServer {
             capabilities["draftContextInspection"] = json!(true);
             capabilities["modelToolScope"] = json!(true);
             capabilities["modelProfiles"] = json!(self.model_profiles.is_some());
+            capabilities["modelReasoningOverride"] = json!(self.model_profiles.is_some());
             capabilities["modelProfileEditing"] = json!(self.model_profiles.is_some());
             capabilities["modelProfileConnections"] = json!(self.model_profiles.is_some());
             capabilities["modelSupplierSettings"] = json!(self.model_profiles.is_some());

@@ -79,78 +79,86 @@ impl App {
     }
 
     fn draw_header(&self, frame: &mut Frame<'_>, area: Rect) {
-        let session = match self.layer {
-            Layer::Inbox(_) => self.language.text("Workspace inbox", "工作区待办").into(),
-            Layer::History(_) => self.language.text("Workspace history", "工作区历史").into(),
-            _ => self
-                .session
-                .as_ref()
-                .map(session_name)
-                .unwrap_or_else(|| self.language.text("No session", "暂无会话").into()),
-        };
         let area = area.inner(Margin::new(u16::from(area.width >= 24) * 2, 0));
-        let state = if !self.online {
-            self.language.text("Offline", "离线")
-        } else if self.demo {
-            self.language.text("Offline demo", "离线演示")
-        } else {
-            self.model
-                .as_deref()
-                .unwrap_or(self.language.text("Connected", "已连接"))
+        let room = usize::from(area.width);
+        let view = match self.layer {
+            Layer::Inbox(_) => Some(self.language.text("Workspace inbox", "工作区待办")),
+            Layer::History(_) => Some(self.language.text("Workspace history", "工作区历史")),
+            _ => None,
         };
-        let project = if !self.demo && !matches!(self.layer, Layer::Inbox(_) | Layer::History(_)) {
-            self.workspace
-                .as_ref()
-                .map(|root| workspace_title(&root.root))
-        } else {
-            None
-        };
-        let title = project.as_deref().unwrap_or(&session);
-        let title_room = usize::from(area.width).saturating_sub("Fliuno  /  ".width());
-        let state_separator = if project.is_some() && area.width < 58 {
-            " · "
-        } else {
-            "  ·  "
-        };
-        let state_width = state
-            .width()
-            .min(title_room.saturating_sub(title.width().min(12) + state_separator.width()));
-        let state_suffix = if state_width >= 2 {
-            format!("{state_separator}{}", ellipsis(state, state_width))
-        } else {
-            String::new()
-        };
-        let title_width = title_room.saturating_sub(state_suffix.width());
-        let root = self
+        let project = self
             .workspace
             .as_ref()
-            .map_or_else(String::new, |root| display_path(&root.root));
-        let breadcrumb = self
+            .map(|workspace| workspace_title(&workspace.root));
+        let title = project
+            .as_deref()
+            .filter(|_| !self.demo)
+            .unwrap_or("Fliuno");
+        let badge = if view.is_some() {
+            view
+        } else if self.demo {
+            Some(self.language.text("Offline demo", "离线演示"))
+        } else if !self.online {
+            Some(self.language.text("Offline", "离线"))
+        } else {
+            self.model.as_deref()
+        };
+        let badge =
+            badge.map(|value| ellipsis(&clean(value).replace('\n', " "), room.saturating_sub(11)));
+        let badge = badge.filter(|value| !value.is_empty());
+        let title_room = room.saturating_sub(badge.as_ref().map_or(0, |value| value.width() + 3));
+        let mut line = vec![Span::styled(
+            ellipsis(title, title_room),
+            self.palette.label,
+        )];
+        if let Some(badge) = badge {
+            line.push(Span::styled(format!(" · {badge}"), self.palette.quiet));
+        }
+        let context = self
             .session
             .as_ref()
-            .and_then(|session| session.fork_origin.as_ref())
-            .map_or(root.clone(), |origin| {
-                format!("{} inherited turns · {root}", origin.inherited_turns)
+            .filter(|_| view.is_none())
+            .map_or_else(String::new, |session| {
+                if let Some(origin) = &session.fork_origin {
+                    let count = origin.inherited_turns;
+                    match self.language {
+                        Language::English if count == 1 => "1 inherited turn".into(),
+                        Language::English => format!("{count} inherited turns"),
+                        Language::SimplifiedChinese => format!("沿用 {count} 轮对话"),
+                    }
+                } else {
+                    session
+                        .title
+                        .as_deref()
+                        .filter(|title| *title != "Conversation")
+                        .map_or_else(String::new, |title| clean(title).replace('\n', " "))
+                }
             });
-        let room = usize::from(area.width);
-        let location = if project.is_some() && !session.is_empty() && room >= 65 {
-            let session = ellipsis(&session.replace('\n', " "), room / 3);
-            let path = path_tail(&breadcrumb, room.saturating_sub(session.width() + 3));
-            format!("{session} · {path}")
-        } else {
-            path_tail(&breadcrumb, room)
-        };
         frame.render_widget(
             Paragraph::new(vec![
-                Line::from(vec![
-                    Span::styled("Fliuno", self.palette.label),
-                    Span::raw(format!("  /  {}", ellipsis(title, title_width))),
-                    Span::styled(state_suffix, self.palette.quiet),
-                ]),
-                Line::styled(location, self.palette.quiet),
+                Line::from(line),
+                Line::styled(ellipsis(&context, room), self.palette.quiet),
             ]),
             area,
         );
+    }
+
+    pub(crate) fn animate(&mut self, now: std::time::Instant) -> bool {
+        if self.demo
+            || self.show_details
+            || !self.online
+            || !self.follow
+            || !self
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.task.status == TaskStatus::Running)
+            || now.duration_since(self.activity_tick).as_millis() < 100
+        {
+            return false;
+        }
+        self.activity_tick = now;
+        self.activity_frame = self.activity_frame.wrapping_add(1);
+        true
     }
 
     fn draw_status_line(&self, frame: &mut Frame<'_>, area: Rect, editing: bool, full_page: bool) {
@@ -239,6 +247,21 @@ impl App {
         frame.render_widget(Paragraph::new(lines), area);
     }
 
+    fn localized_task_status(&self, status: TaskStatus, english: &'static str) -> &'static str {
+        self.language.text(
+            english,
+            match status {
+                TaskStatus::Running => "进行中",
+                TaskStatus::WaitingApproval => "等待你确认",
+                TaskStatus::WaitingInput => "等待你回复",
+                TaskStatus::Interrupted => "已中断",
+                TaskStatus::Completed => "已完成",
+                TaskStatus::Cancelled => "已取消",
+                TaskStatus::Failed => "未能完成",
+            },
+        )
+    }
+
     fn draw_conversation(&self, frame: &mut Frame<'_>, area: Rect) {
         let (history, active_rendered) = if self.demo || self.show_details {
             (transcript::LayoutAtWidth::default(), false)
@@ -267,7 +290,10 @@ impl App {
                 ));
             }
             let (label, color) = status(task.status);
-            let mut heading = vec![Span::styled(label, self.palette.status(color))];
+            let mut heading = vec![Span::styled(
+                self.localized_task_status(task.status, label),
+                self.palette.status(color),
+            )];
             if task
                 .context
                 .as_ref()
@@ -278,8 +304,11 @@ impl App {
                     self.palette.quiet,
                 ));
             }
-            if self.demo || self.show_details || task.status != TaskStatus::Completed {
-                if self.follow && area.width >= 48 {
+            if self.demo
+                || self.show_details
+                || !matches!(task.status, TaskStatus::Running | TaskStatus::Completed)
+            {
+                if self.show_details && self.follow && area.width >= 48 {
                     heading.push(Span::styled(
                         self.language.text("  ·  Following", "  ·  跟随输出"),
                         self.palette.quiet,
@@ -297,7 +326,11 @@ impl App {
                     .iter()
                     .filter(|step| step.status == TaskPlanStepStatus::Completed)
                     .count();
-                let progress = format!("Plan · {done}/{} complete", plan.steps.len());
+                let total = plan.steps.len();
+                let progress = match self.language {
+                    Language::English => format!("Plan · {done}/{total} complete"),
+                    Language::SimplifiedChinese => format!("计划 · 已完成 {done}/{total} 步"),
+                };
                 let width = usize::from(area.width);
                 let hint = if width
                     >= progress.width()
@@ -322,7 +355,11 @@ impl App {
                 {
                     pinned.push(Line::styled(
                         ellipsis(
-                            &format!("Now: {}", clean(&step.text).replace('\n', " ")),
+                            &format!(
+                                "{}{}",
+                                self.language.text("Now: ", "正在做："),
+                                clean(&step.text).replace('\n', " ")
+                            ),
                             width,
                         ),
                         self.palette.quiet,
@@ -382,13 +419,22 @@ impl App {
                     let limit = task
                         .max_model_steps
                         .unwrap_or(fliuno_protocol::DEFAULT_TASK_MODEL_STEPS);
-                    format!("Model request  ·  Attempt {}/{limit}", task.model_steps)
+                    match self.language {
+                        Language::English => {
+                            format!("Model request · Attempt {}/{limit}", task.model_steps)
+                        }
+                        Language::SimplifiedChinese => {
+                            format!("模型请求 · 第 {} 次，上限 {limit} 次", task.model_steps)
+                        }
+                    }
                 } else {
                     self.language
                         .text("Waiting for a model worker", "等待模型开始运行")
                         .into()
                 };
-                pinned.push(Line::styled(phase, self.palette.quiet));
+                if self.demo || self.show_details {
+                    pinned.push(Line::styled(phase, self.palette.quiet));
+                }
                 if task.in_flight_tool.is_none()
                     && let Some(preview) = self.activity.iter().find(|preview| {
                         preview.task_id == task.id
@@ -435,10 +481,16 @@ impl App {
             if let Some(usage) = &detail.usage {
                 lines.push(Line::raw(""));
                 lines.push(Line::styled(
-                    format!(
-                        "Tokens  ·  {} input  ·  {} output",
-                        usage.input_tokens.0, usage.output_tokens.0
-                    ),
+                    match self.language {
+                        Language::English => format!(
+                            "Tokens · {} input · {} output",
+                            usage.input_tokens.0, usage.output_tokens.0
+                        ),
+                        Language::SimplifiedChinese => format!(
+                            "Token 用量 · 输入 {} · 输出 {}",
+                            usage.input_tokens.0, usage.output_tokens.0
+                        ),
+                    },
                     self.palette.quiet,
                 ));
             }
@@ -449,14 +501,52 @@ impl App {
                 let title = if detail.artifacts.len() == 1 {
                     clean(&detail.artifacts[0].title).replace('\n', " ")
                 } else {
-                    format!("{} items", detail.artifacts.len())
+                    match self.language {
+                        Language::English => format!("{} items", detail.artifacts.len()),
+                        Language::SimplifiedChinese => format!("{} 项成果", detail.artifacts.len()),
+                    }
                 };
                 lines.push(Line::styled(
-                    format!("Saved in Deliverables: {title}  ·  v Open / export"),
+                    match self.language {
+                        Language::English => {
+                            format!("Saved in Deliverables: {title}  ·  v Open / export")
+                        }
+                        Language::SimplifiedChinese => {
+                            format!("已存入交付物：{title}  ·  v 查看或导出")
+                        }
+                    },
                     self.palette.quiet,
                 ));
             }
             self.append_project_activity(task, &mut lines, area.width);
+            if self.online && !self.demo && !self.show_details && task.status == TaskStatus::Running
+            {
+                let phase = if let Some(call) = &task.in_flight_tool {
+                    project_activity::describe(call, None, self.language).unwrap_or_else(|| {
+                        self.language.text("Using a tool…", "正在使用工具…").into()
+                    })
+                } else if task.agent_run.is_some() {
+                    self.language
+                        .text("Working with an external agent…", "正在与外部助手协作…")
+                        .into()
+                } else if self.activity.iter().any(|preview| {
+                    preview.task_id == task.id
+                        && preview.step == task.model_steps
+                        && !preview.text.is_empty()
+                }) {
+                    self.language.text("Writing…", "正在回复…").into()
+                } else {
+                    self.language.text("Working…", "正在处理…").into()
+                };
+                const FRAMES: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        FRAMES[self.activity_frame % FRAMES.len()],
+                        self.palette.label,
+                    ),
+                    Span::styled(format!(" {phase}"), self.palette.quiet),
+                ]));
+            }
         } else if lines.is_empty() {
             let (title, hint) = if !self.online {
                 if self.busy {
@@ -584,16 +674,28 @@ impl App {
                 self.language,
             )
             .unwrap_or_else(|| clean(&approval.call.name));
-            Some(format!("Review operation  ·  a Open\n{action}"))
+            Some(format!(
+                "{}\n{action}",
+                self.language
+                    .text("Review operation  ·  a Open", "有操作等你确认  ·  a 查看")
+            ))
         } else if pending_approval_id(task).is_some() {
-            Some("Review operation  ·  a Open".into())
+            Some(
+                self.language
+                    .text("Review operation  ·  a Open", "有操作等你确认  ·  a 查看")
+                    .into(),
+            )
         } else if let Some(question) = task
             .pending_tool_input
             .as_ref()
             .and_then(|pending| pending.requests["question"].as_str())
         {
             Some(format!(
-                "Clarification requested  ·  a Answer\n{}",
+                "{}\n{}",
+                self.language.text(
+                    "Clarification requested  ·  a Answer",
+                    "有问题等你回答  ·  a 回复"
+                ),
                 clean(question)
             ))
         } else if let Some(review) = &detail.review {
@@ -602,9 +704,23 @@ impl App {
                 outcome_label(review.review.state)
             ))
         } else if detail.can_reconcile {
-            Some("External result needs verification  ·  r Review".into())
+            Some(
+                self.language
+                    .text(
+                        "External result needs verification  ·  r Review",
+                        "外部操作结果待核对  ·  r 查看",
+                    )
+                    .into(),
+            )
         } else if detail.resume.is_some() {
-            Some("Task interrupted  ·  r Review recovery".into())
+            Some(
+                self.language
+                    .text(
+                        "Task interrupted  ·  r Review recovery",
+                        "操作已中断  ·  r 查看恢复方式",
+                    )
+                    .into(),
+            )
         } else {
             self.snapshot
                 .as_ref()
@@ -612,12 +728,20 @@ impl App {
                 .and_then(|actions| actions.iter().find(|action| action.task_id == task.id))
                 .map(|action| {
                     match action.kind {
-                        WorkActionKind::ReviewApproval => "Review operation  ·  a Open",
-                        WorkActionKind::AnswerInput => "Clarification requested  ·  a Answer",
-                        WorkActionKind::Recover { .. } => "Recovery available  ·  r Review",
-                        WorkActionKind::Reconcile => {
-                            "External result needs verification  ·  r Review"
-                        }
+                        WorkActionKind::ReviewApproval => self
+                            .language
+                            .text("Review operation  ·  a Open", "有操作等你确认  ·  a 查看"),
+                        WorkActionKind::AnswerInput => self.language.text(
+                            "Clarification requested  ·  a Answer",
+                            "有问题等你回答  ·  a 回复",
+                        ),
+                        WorkActionKind::Recover { .. } => self
+                            .language
+                            .text("Recovery available  ·  r Review", "可以恢复  ·  r 查看"),
+                        WorkActionKind::Reconcile => self.language.text(
+                            "External result needs verification  ·  r Review",
+                            "外部操作结果待核对  ·  r 查看",
+                        ),
                         WorkActionKind::ReviewBudget { .. } => self.language.text(
                             "Context budget reached  ·  c Review",
                             "上下文超限  ·  c 查看",
@@ -643,45 +767,58 @@ impl App {
                 self.palette.quiet,
             ));
         }
+        let language = self.language;
         if let Some(context) = &detail.task.context {
             let options = &context.options;
             let setting = if options.mode == ContextMode::Isolated {
-                "Isolated context".into()
+                language.text("Isolated context", "独立上下文").into()
             } else {
                 let history = if options.detail == ContextDetail::Conversation {
-                    "Conversation only"
+                    language.text("Conversation only", "只带对话")
                 } else {
-                    "Full history"
+                    language.text("Full history", "完整历史")
                 };
                 let memory = if options.disable_memory {
-                    "Memory off".into()
+                    language.text("Memory off", "不带记忆").into()
                 } else if let Some(picks) = &options.memory_selection {
-                    format!("{} pinned memories", picks.len())
+                    match language {
+                        Language::English => format!("{} pinned memories", picks.len()),
+                        Language::SimplifiedChinese => format!("带入 {} 条指定记忆", picks.len()),
+                    }
                 } else {
-                    "Memory automatic".into()
+                    language.text("Memory automatic", "自动挑选记忆").into()
                 };
-                format!(
-                    "{history} · {memory} · through #{}",
-                    context.through_sequence
-                )
+                let sequence = context.through_sequence;
+                match language {
+                    Language::English => format!("{history} · {memory} · through #{sequence}"),
+                    Language::SimplifiedChinese => {
+                        format!("{history} · {memory} · 截至 #{sequence}")
+                    }
+                }
             };
             lines.push(Line::styled(setting, self.palette.quiet));
         }
         if let Some(plan) = &detail.plan {
             lines.push(Line::raw(""));
-            lines.push(Line::styled("Plan", self.palette.label));
+            lines.push(Line::styled(
+                language.text("Plan", "执行计划"),
+                self.palette.label,
+            ));
             for step in &plan.steps {
                 let state = match step.status {
-                    TaskPlanStepStatus::Pending => "Next",
-                    TaskPlanStepStatus::InProgress => "In progress",
-                    TaskPlanStepStatus::Completed => "Done",
+                    TaskPlanStepStatus::Pending => language.text("Next", "待处理"),
+                    TaskPlanStepStatus::InProgress => language.text("In progress", "进行中"),
+                    TaskPlanStepStatus::Completed => language.text("Done", "已完成"),
                 };
                 lines.push(Line::raw(format!("{state}  ·  {}", clean(&step.text))));
             }
         }
         if !detail.artifacts.is_empty() {
             lines.push(Line::raw(""));
-            lines.push(Line::styled("Artifacts  ·  v Open", self.palette.label));
+            lines.push(Line::styled(
+                language.text("Artifacts  ·  v Open", "交付文件  ·  v 查看"),
+                self.palette.label,
+            ));
             for artifact in &detail.artifacts {
                 lines.push(Line::raw(format!(
                     "{}  ·  {} B",
@@ -698,7 +835,7 @@ impl App {
         let mode = if self.plan_only {
             self.language.text("Plan only", "仅规划")
         } else if !self.demo {
-            self.language.text("Project prompt", "项目输入")
+            self.language.text("Project prompt", "交给 Fliuno")
         } else if focused {
             self.language.text("New task · Execution", "新任务 · 执行")
         } else {
@@ -765,7 +902,8 @@ impl App {
                             "审阅待批准的操作后继续",
                         )
                     } else if focused && self.detail.is_some() {
-                        self.language.text("Ask a follow-up…", "继续追问…")
+                        self.language
+                            .text("What should we do next?", "接下来要做什么？")
                     } else if focused {
                         self.language.text(
                             "Describe a change or ask about the project…",

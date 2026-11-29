@@ -83,6 +83,34 @@ fn sse_body(events: &[Value]) -> String {
         .collect()
 }
 
+fn fixture_agent_instructions() -> std::borrow::Cow<'static, str> {
+    let (task, tools) = prepared_model_step();
+    fliuno_core::agent_instructions_for(&task, &tools, false)
+}
+
+fn assert_wire_agent_prompt(
+    value: &Value,
+    expected: &str,
+    attempt: u32,
+    remaining: u32,
+    replies: u32,
+) {
+    let runtime = value.as_str().unwrap().strip_prefix(expected).unwrap();
+    let (time, facts) = runtime
+        .strip_prefix("\n\nHost local time: ")
+        .and_then(|value| value.split_once(". "))
+        .expect("runtime metadata follows the static prompt");
+    assert_eq!(time.len(), 25, "{time}");
+    assert_eq!(&time[10..11], "T", "{time}");
+    assert!(matches!(time.as_bytes()[19], b'+' | b'-'), "{time}");
+    assert_eq!(
+        facts,
+        format!(
+            "Model attempt {attempt:02}/08; further attempts: {remaining:02}; recorded tool replies in this task: {replies:02}."
+        )
+    );
+}
+
 fn prepared_model_step() -> (Task, Vec<fliuno_core::ToolSpec>) {
     let mut kernel = Kernel::in_memory(Box::new(DemoProvider)).unwrap();
     let workspace = kernel
@@ -377,9 +405,12 @@ fn gemini_provider_count_uses_google_projection_before_interactions_generation()
                 request.body["generateContentRequest"]["model"],
                 "models/fixture-model"
             );
-            assert_eq!(
-                request.body["generateContentRequest"]["systemInstruction"]["parts"][0]["text"],
-                fliuno_core::agent_instructions()
+            assert_wire_agent_prompt(
+                &request.body["generateContentRequest"]["systemInstruction"]["parts"][0]["text"],
+                &fixture_agent_instructions(),
+                1,
+                7,
+                0,
             );
             assert_eq!(
                 request.body["generateContentRequest"]["tools"][0]["functionDeclarations"][0]["name"],
@@ -665,9 +696,19 @@ fn openai_function_result_and_reasoning_are_replayed() {
     let requests = handle.join().unwrap();
     assert!(requests[0].0.starts_with("POST /v1/responses "));
     assert_eq!(requests[0].1["parallel_tool_calls"], false);
-    assert_eq!(
-        requests[0].1["instructions"],
-        fliuno_core::agent_instructions()
+    assert_wire_agent_prompt(
+        &requests[0].1["instructions"],
+        &fixture_agent_instructions(),
+        1,
+        7,
+        0,
+    );
+    assert_wire_agent_prompt(
+        &requests[1].1["instructions"],
+        &fixture_agent_instructions(),
+        2,
+        6,
+        1,
     );
     assert_eq!(requests[0].1["store"], false);
     assert_eq!(requests[1].1["input"][1], output[0]);
@@ -703,7 +744,20 @@ fn anthropic_tool_result_and_thinking_are_replayed() {
     );
     let requests = handle.join().unwrap();
     assert!(requests[0].0.starts_with("POST /v1/messages "));
-    assert_eq!(requests[0].1["system"], fliuno_core::agent_instructions());
+    assert_wire_agent_prompt(
+        &requests[0].1["system"],
+        &fixture_agent_instructions(),
+        1,
+        7,
+        0,
+    );
+    assert_wire_agent_prompt(
+        &requests[1].1["system"],
+        &fixture_agent_instructions(),
+        2,
+        6,
+        1,
+    );
     assert_eq!(requests[1].1["messages"][1]["content"], content);
     assert_eq!(
         requests[1].1["messages"][2]["content"][0]["tool_use_id"],
@@ -748,9 +802,19 @@ fn gemini_function_result_and_signed_steps_are_replayed_without_remote_storage()
     );
     assert_eq!(requests[0].1["store"], false);
     assert_eq!(requests[0].1["input"][0]["type"], "user_input");
-    assert_eq!(
-        requests[0].1["system_instruction"],
-        fliuno_core::agent_instructions()
+    assert_wire_agent_prompt(
+        &requests[0].1["system_instruction"],
+        &fixture_agent_instructions(),
+        1,
+        7,
+        0,
+    );
+    assert_wire_agent_prompt(
+        &requests[1].1["system_instruction"],
+        &fixture_agent_instructions(),
+        2,
+        6,
+        1,
     );
     assert_eq!(requests[0].1["tools"][0]["type"], "function");
     assert_eq!(
@@ -1319,6 +1383,7 @@ fn project_guide_wire_text_stays_out_of_trusted_instructions() {
             fliuno_protocol::TaskBackend::Model,
             Some(fliuno_protocol::ContextOptions {
                 project_guide_revision: Some(selected.revision),
+                plan_only: true,
                 ..Default::default()
             }),
         )
@@ -1374,9 +1439,18 @@ fn project_guide_wire_text_stays_out_of_trusted_instructions() {
         let body = &calls[0].body;
         let text = body.pointer(input).unwrap().as_str().unwrap();
         assert!(text.contains(guide) && text.contains("configured permissions take precedence"));
-        assert_eq!(
-            body.pointer(trusted),
-            Some(&json!(fliuno_core::agent_instructions()))
+        assert!(!text.contains("Planning mode is active"));
+        let instructions = body.pointer(trusted).unwrap().as_str().unwrap();
+        assert_wire_agent_prompt(
+            body.pointer(trusted).unwrap(),
+            &fliuno_core::agent_instructions_for(&task, &[], false),
+            1,
+            7,
+            0,
         );
+        assert!(instructions.contains("## Planning mode is active"));
+        assert!(!instructions.contains(guide));
+        assert!(!instructions.contains("workspace_edit_text"));
+        assert!(!instructions.contains("artifact_create"));
     }
 }

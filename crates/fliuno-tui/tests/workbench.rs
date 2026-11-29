@@ -387,7 +387,7 @@ fn terminal_plan_queue_branch_and_timeline_workflow() {
     console.expect("Name the session branch");
     console.keys("Release alternative\r");
     console.expect("Release alternative");
-    console.expect("1 inherited turns");
+    console.expect("1 inherited turn");
     console.ready();
     console.keys("s");
     console.expect("Sessions");
@@ -1270,11 +1270,12 @@ fn live_preview_follows_output_and_keeps_manual_reading_position() {
     terminal.expect("second input line");
     terminal.keys("\r");
     terminal.expect("FIRST-LIVE-END");
-    terminal.expect("Following");
+    terminal.expect("Writing…");
+    terminal.expect_absent("Model request");
     terminal.capture("activity-follow-live");
     terminal.keys("\x1b[H");
     terminal.expect("Live transcript start");
-    terminal.expect_absent("Following");
+    terminal.expect_absent("Model request");
     advance.send(()).unwrap();
     terminal.capture("activity-manual-reading");
     terminal.keys("\x1b[F");
@@ -1283,7 +1284,7 @@ fn live_preview_follows_output_and_keeps_manual_reading_position() {
     terminal.expect("PERSISTED-END");
     terminal.expect("12 input");
     terminal.expect("4 output");
-    terminal.expect("Ask a follow-up");
+    terminal.expect("What should we do next?");
     terminal.capture("activity-final-usage");
     terminal.quit("\x03");
     provider.join().unwrap();
@@ -1391,7 +1392,7 @@ fn terminal_reviews_edits_and_pins_a_workspaces_memory() {
     terminal.expect_absent("Open folder");
     terminal.expect("New session");
     terminal.keys("Separate workspace\r");
-    terminal.expect("Fliuno  /  Separate workspace");
+    terminal.expect("Separate workspace");
     terminal.expect("No tasks");
     terminal.ready();
     open_memories(&mut terminal);
@@ -2269,8 +2270,9 @@ fn composer_commands_start_and_resume_conversations_without_consuming_literal_in
     console.expect("Project prompt");
     console.capture("composer-commands-80");
     console.keys("new\t");
-    console.expect("Untitled session");
+    console.expect_absent("Start a new conversation");
     console.expect("Describe a change or ask about the project");
+    console.expect_absent("Untitled session");
 
     console.resize(22, 48);
     console.ready();
@@ -2281,7 +2283,7 @@ fn composer_commands_start_and_resume_conversations_without_consuming_literal_in
     console.capture("composer-resume-48");
     console.keys("\x1b[B\r");
     console.expect_absent("Sessions");
-    console.expect("Fliuno  /  ");
+    console.expect_absent("Fliuno  /  ");
     console.expect("Describe a change or ask about the project");
     console.keys("/plan\t");
     console.expect("Plan only");
@@ -2483,7 +2485,7 @@ fn model_picker_switches_the_next_request_and_preserves_conversation_and_draft()
     reopened.expect("Commands  /  model");
     reopened.ready();
     reopened.keys("\r");
-    reopened.expect("Ctrl+S Default");
+    reopened.expect("Ctrl+S Set default");
     reopened.ready();
     reopened.resize(22, 48);
     reopened.ready();
@@ -2492,7 +2494,7 @@ fn model_picker_switches_the_next_request_and_preserves_conversation_and_draft()
     reopened.keys("\x1b[B");
     reopened.expect("> lab");
     reopened.keys("\x13");
-    reopened.expect("Startup default saved.");
+    reopened.expect("Default saved for next launch.");
     reopened.expect("lab [default]");
     reopened.expect("[model] [now]");
     reopened.capture("model-default-saved-48");
@@ -2503,7 +2505,7 @@ fn model_picker_switches_the_next_request_and_preserves_conversation_and_draft()
     reopened.keys("\x1b");
     reopened.expect_absent("Switch model");
     reopened.expect("Save without switching");
-    reopened.expect("·  first-model");
+    reopened.expect("· first-model");
     reopened.quit("\x03");
     let updated = std::fs::read_to_string(&config).unwrap();
     assert_eq!(
@@ -2515,7 +2517,7 @@ fn model_picker_switches_the_next_request_and_preserves_conversation_and_draft()
     );
     let mut using_default =
         Console::launch_with_config(server.as_deref(), root.path(), Some(&config));
-    using_default.expect("·  second-model");
+    using_default.expect("· second-model");
     using_default.expect("Selected model answer");
     using_default.expect("Press Enter to enter a project prompt");
     using_default.keys("n");
@@ -2586,7 +2588,7 @@ api_key_file = "fixture.key"
         console.keys("\x1bOPmodel");
         console.expect("Commands  /  model");
         console.keys("\r");
-        console.expect("F2 Edit profile");
+        console.expect("F2 Edit model");
     };
     open_picker(&mut console);
     console.keys("\x1bOQ");
@@ -2616,8 +2618,8 @@ api_key_file = "fixture.key"
         console.capture(&format!("workbench-model-edit-{cols}"));
     }
     console.keys("\x13");
-    console.expect("Profile saved. Enter to use it now.");
-    console.expect("·  startup-model");
+    console.expect("Model settings saved.");
+    console.expect("· startup-model");
     console.keys("\x1b");
     console.expect_absent("Switch model");
     console.expect("Draft survives edits");
@@ -2629,7 +2631,7 @@ api_key_file = "fixture.key"
     open_picker(&mut console);
     console.expect("[model] [default] [saved]");
     console.keys("\r");
-    console.expect("·  found-model");
+    console.expect("· found-model");
     console.expect("Using found-model");
     console.expect("Draft survives edits");
     console.keys("\r");
@@ -2701,7 +2703,7 @@ fn manage_connection_at_width(viewport: (u16, u16)) {
         c.keys("model");
         c.expect("Commands  /  model");
         c.keys("\r");
-        c.expect("Ctrl+N Add profile");
+        c.expect("Ctrl+N Add model");
     };
     console.keys("My draft survives connection changes.");
     open(&mut console);
@@ -2725,7 +2727,7 @@ fn manage_connection_at_width(viewport: (u16, u16)) {
     console.keys("\r");
     console.expect("Model and save");
     console.keys("\r");
-    console.expect("Profile saved. Enter to use it now.");
+    console.expect("Model settings saved.");
     console.expect("[model] [now/default]");
     let settings = fliuno_config::Settings::load(&config).unwrap();
     assert!(
@@ -2782,7 +2784,7 @@ fn manage_connection_at_width(viewport: (u16, u16)) {
     console.keys("replacement.key\r");
     console.expect("Model and save");
     console.keys("\r");
-    console.expect("Profile saved. Enter to use it now.");
+    console.expect("Model settings saved.");
     let saved = std::fs::read_to_string(&config).unwrap();
     assert!(saved.starts_with(baseline));
     assert!(!saved.contains("replacement-fixture-key"));
@@ -3074,30 +3076,28 @@ fn project_agent_workflow(compact: bool) {
                 serde_json::from_str::<Value>(input.last().unwrap()["output"].as_str().unwrap())
                     .unwrap()
             };
+            let instructions = request["instructions"].as_str().unwrap();
+            for (tool, section) in [
+                ("workspace_read_text", "## Workspace tools"),
+                ("workspace_edit_text", "## Editing tools"),
+                ("workspace_find", "`workspace_find`"),
+                ("workspace_patch_text", "`workspace_patch_text`"),
+                ("workspace_create_text", "`workspace_create_text`"),
+                ("task_ask_user", "`task_ask_user`"),
+                ("task_publish_plan", "## Task planning tool"),
+                ("artifact_create", "## Saved deliverables"),
+            ] {
+                assert_eq!(
+                    instructions.contains(section),
+                    tools.iter().any(|definition| definition["name"] == tool),
+                    "prompt and request disagree on {tool} at step {step}",
+                );
+            }
             let output = match step {
-                0 => {
-                    assert!(
-                        request["instructions"]
-                            .as_str()
-                            .unwrap()
-                            .contains("ordinary writing requests directly")
-                    );
-                    complete("小作文：雨停之后，街道变得明亮。")
-                }
+                0 => complete("小作文：雨停之后，街道变得明亮。"),
                 1 => {
-                    assert!(
-                        request["instructions"]
-                            .as_str()
-                            .unwrap()
-                            .contains("task_publish_plan")
-                    );
-                    assert!(
-                        request["tools"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .any(|tool| tool["name"] == "task_publish_plan")
-                    );
+                    assert!(instructions.contains("## Editing tools"));
+                    assert!(instructions.contains("## Task planning tool"));
                     plan("plan-first", "in_progress", "pending", "pending")
                 }
                 2 => {
@@ -3298,7 +3298,7 @@ fn project_agent_workflow(compact: bool) {
         terminal.resize(24, cols);
         terminal.ready();
         terminal.expect("Work in this folder");
-        terminal.expect("Fliuno  /  greeting-project");
+        terminal.expect("greeting-project ·");
         terminal.expect("Explore");
         terminal.expect("Change");
         terminal.expect("Verify");
@@ -3339,12 +3339,12 @@ fn project_agent_workflow(compact: bool) {
     terminal.expect_absent("Review operation");
     terminal.expect_absent("Project activity");
     terminal.expect_absent("Plan ·");
-    terminal.expect("Ask a follow-up");
+    terminal.expect("What should we do next?");
     if compact {
+        terminal.keys("/project\t");
+        terminal.expect("Project tools");
         terminal.keys("\x1bOR");
         terminal.expect("Draft context");
-        terminal.ready();
-        terminal.keys("t");
         terminal.expect("Tools    Project");
         terminal.expect("Tools: 8");
         terminal.capture("draft-scope-project-en-110");
@@ -3476,7 +3476,7 @@ fn project_agent_workflow(compact: bool) {
         diff.contains("-Hello world\n+Welcome to Fliuno\n"),
         "{diff}"
     );
-    terminal.expect("Ask a follow-up");
+    terminal.expect("What should we do next?");
     terminal.keys("/changes");
     terminal.expect("Review changes and checks");
     terminal.keys("\t");
@@ -3494,7 +3494,7 @@ fn project_agent_workflow(compact: bool) {
     }
     terminal.keys("\x1b");
     terminal.expect_absent("Project changes & checks");
-    terminal.expect("Ask a follow-up");
+    terminal.expect("What should we do next?");
     terminal.keys("/permissions");
     terminal.expect("Manage read permissions");
     terminal.keys("\t");
@@ -3512,7 +3512,7 @@ fn project_agent_workflow(compact: bool) {
     terminal.keys("\x1b");
     terminal.expect_absent("Read permissions");
     terminal.keys("\r");
-    terminal.expect("Ask a follow-up");
+    terminal.expect("What should we do next?");
     terminal.keys("再读一次问候语\r");
     terminal.expect("Read file: src/greeting.txt");
     terminal.expect("a Open");
@@ -3598,7 +3598,7 @@ fn workbench_keeps_language_draft_and_exact_project_review_at_terminal_widths() 
     console.expect("F4 浏览模型");
     console.keys("\x1bOS");
     console.expect("供应商模型目录");
-    console.expect("Enter 选用");
+    console.expect("Enter 选这个模型");
     console.capture("language-catalog-48");
     for _ in 0..5 {
         console.keys("\x1b");
@@ -3879,7 +3879,7 @@ fn workbench_manages_shared_suppliers_and_applies_only_the_selected_model() {
                 console.resize(rows, cols);
                 console.ready();
                 console.expect("daily-model");
-                console.expect("Esc Back to manual ID");
+                console.expect("Esc Back");
                 console.capture(&format!("supplier-model-catalog-{cols}"));
             }
             console.keys("\r");
@@ -3902,7 +3902,13 @@ fn workbench_manages_shared_suppliers_and_applies_only_the_selected_model() {
         }
         console.expect("Adapter default");
         if !local {
-            let offset = if profile == "review" { 3 } else { 5 };
+            let offset = if profile == "review" {
+                console.expect("Reported by the service");
+                console.expect_absent("medium");
+                1
+            } else {
+                5
+            };
             console.keys(&"\x1b[B".repeat(offset));
             console.expect("> high");
         }
@@ -3944,6 +3950,11 @@ fn workbench_manages_shared_suppliers_and_applies_only_the_selected_model() {
         write_catalog_response(
             read_catalog_request(&listener, Some(key)),
             200,
+            r#"{"data":[{"id":"imported/tool-model"},{"id":"supplier-fixture-secret-key"}]}"#,
+        );
+        write_catalog_response(
+            read_catalog_request(&listener, Some(key)),
+            200,
             r#"{"data":[{"id":"alpha-model"},{"id":"daily-model"},{"id":"supplier-fixture-secret-key"}]}"#,
         );
         write_catalog_response(
@@ -3959,11 +3970,32 @@ fn workbench_manages_shared_suppliers_and_applies_only_the_selected_model() {
                 Some(key),
             ),
             200,
-            r#"{"data":[{"id":"review-model","display_name":"Reviewer"}],"has_more":false}"#,
+            r#"{"data":[{"id":"review-model","display_name":"Reviewer","capabilities":{"thinking":{"supported":true},"effort":{"supported":true,"medium":{"supported":false},"high":{"supported":true}}}}],"has_more":false}"#,
         );
         write_catalog_response(read_catalog_request(&local_listener, None), 404, r#"{}"#);
         listener
     });
+    console.keys("\t");
+    console.expect("F4 Fetch models");
+    console.keys("\x1bOS");
+    console.expect("imported/tool-model");
+    console.expect_absent(key);
+    console.keys("\x1bOQ");
+    console.expect("Conversation protocol");
+    console.keys("\x1b[B");
+    console.expect("> claude.message");
+    console.keys("\x1b");
+    console.expect("imported/tool-model");
+    console.keys("\r");
+    console.expect("imported-tool-model");
+    console.keys("\r");
+    console.expect("Adapter default");
+    console.keys("\r");
+    console.expect("Model: imported/tool-model");
+    console.keys("\r");
+    console.expect("F4 Fetch models");
+    console.keys("\t");
+    console.expect("[Models]");
     bind(&mut console, "daily", "daily-model", false, true);
     console.keys("\r");
     console.expect("daily  ·  lab/daily-model");
@@ -3995,6 +4027,9 @@ fn workbench_manages_shared_suppliers_and_applies_only_the_selected_model() {
         assert_eq!(configured.read_api_key().unwrap(), key);
         assert_eq!(configured.reasoning_effort.unwrap().as_str(), "high");
     }
+    let imported = settings.named_model("imported-tool-model").unwrap();
+    assert_eq!(imported.name.as_deref(), Some("imported/tool-model"));
+    assert_eq!(imported.supplier.as_deref(), Some("lab"));
     let local = settings.named_model("local").unwrap();
     assert_eq!(local.supplier.as_deref(), Some("local"));
     assert!(local.read_model_key().unwrap().is_none());
@@ -4006,6 +4041,11 @@ fn workbench_manages_shared_suppliers_and_applies_only_the_selected_model() {
     open(&mut console, "model", "[model] [now/default]");
     let (dispatched, received) = channel();
     let provider = thread::spawn(move || {
+        write_catalog_response(
+            read_catalog_request(&listener, Some(key)),
+            200,
+            r#"{"data":[{"id":"daily-model"}]}"#,
+        );
         let (mut socket, request) = streaming_fixture_request_with_key(&listener, Some(key));
         dispatched.send(request).unwrap();
         socket.write_all(concat!(
@@ -4017,13 +4057,18 @@ fn workbench_manages_shared_suppliers_and_applies_only_the_selected_model() {
     console.keys("\x1b[B\r");
     console.expect("Using daily-model");
     console.ready();
+    open(&mut console, "effort", "Enter Apply until restart");
+    console.keys("\x1b[B\r");
+    console.expect("Using daily-model · xhigh");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+    console.ready();
     console.keys("\r");
     console.expect("Named supplier replied.");
     console.expect("lab/daily-model");
     console.expect_absent(key);
     let request = received.recv_timeout(Duration::from_secs(15)).unwrap();
     assert_eq!(request["model"], "daily-model");
-    assert_eq!(request["reasoning_effort"], "high");
+    assert_eq!(request["reasoning_effort"], "xhigh");
     assert!(
         request["messages"]
             .to_string()
@@ -4042,7 +4087,7 @@ fn workbench_manages_shared_suppliers_and_applies_only_the_selected_model() {
     reopened.keys("/settings");
     reopened.expect("Model settings and suppliers");
     reopened.keys("\t");
-    reopened.expect("lab  ·  key set  ·  2 bound");
+    reopened.expect("lab  ·  key set  ·  3 bound");
     reopened.keys("\t");
     reopened.expect("review  ·  lab/review-model");
     reopened.expect_absent(key);

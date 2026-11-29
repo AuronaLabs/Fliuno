@@ -1,4 +1,7 @@
-use super::{model_edit::draw_field, setup::MODEL_ROUTES, setup_catalog::Catalog, *};
+use super::{
+    model_edit::draw_field, model_picker::reasoning_label, setup::MODEL_ROUTES,
+    setup_catalog::Catalog, *,
+};
 use fliuno_config::{ModelProtocol, is_local_provider_root, provider_api_root, validate_api_key};
 use fliuno_protocol::{
     ModelCatalogPreview, ModelProfileConnectionDraft, ModelProfileConnectionGetParams,
@@ -29,17 +32,18 @@ enum Auth {
 }
 
 impl Auth {
-    fn label(self) -> &'static str {
+    fn label(self, language: Language) -> &'static str {
         match self {
-            Self::Keep => "Keep current settings",
-            Self::Managed => "Paste an API key",
-            Self::File => "Use an API key file",
-            Self::None => "Connect without a key",
+            Self::Keep => language.text("Keep current settings", "沿用当前密钥设置"),
+            Self::Managed => language.text("Paste an API key", "粘贴 API 密钥"),
+            Self::File => language.text("Use an API key file", "从文件读取密钥"),
+            Self::None => language.text("Connect without a key", "不使用密钥"),
         }
     }
 }
 
 pub(super) struct Panel {
+    language: Language,
     target: Option<ModelProfileConnectionTarget>,
     original: Option<ModelProfileConnectionView>,
     step: Step,
@@ -58,8 +62,9 @@ pub(super) struct Panel {
 }
 
 impl Panel {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(language: Language) -> Self {
         Self {
+            language,
             target: None,
             original: None,
             step: Step::Name,
@@ -225,7 +230,14 @@ impl Panel {
                 self.secret.push_str(text);
                 self.error = None;
             } else {
-                self.error = Some("Paste one API key without whitespace.".into());
+                self.error = Some(
+                    self.language
+                        .text(
+                            "Paste one API key without whitespace.",
+                            "请粘贴一条密钥，去掉其中的空白字符。",
+                        )
+                        .into(),
+                );
             }
         } else if !text.chars().any(char::is_control)
             && let Some((editor, limit)) = self.editor()
@@ -258,7 +270,11 @@ impl Panel {
             Step::Name => {
                 let profile = self.name.text().trim();
                 if profile.is_empty() {
-                    self.error = Some("Enter a profile name.".into());
+                    self.error = Some(
+                        self.language
+                            .text("Enter a profile name.", "请先给模型起个名字。")
+                            .into(),
+                    );
                     return None;
                 }
                 return Some(Request::OpenModelConnection(
@@ -291,9 +307,17 @@ impl Panel {
             }
             Step::Secret => {
                 if self.auth == Auth::Managed && validate_api_key(&self.secret).is_err() {
-                    self.error = Some("Paste an API key to continue.".into());
+                    self.error = Some(
+                        self.language
+                            .text("Paste an API key to continue.", "请先粘贴 API 密钥。")
+                            .into(),
+                    );
                 } else if self.auth == Auth::File && self.key_file.text().trim().is_empty() {
-                    self.error = Some("Enter the API key file path.".into());
+                    self.error = Some(
+                        self.language
+                            .text("Enter the API key file path.", "请填写密钥文件路径。")
+                            .into(),
+                    );
                 } else {
                     self.step = Step::Model;
                 }
@@ -325,7 +349,14 @@ impl Panel {
 
     fn save(&mut self) -> Option<Request> {
         if self.model.text().trim().is_empty() {
-            self.error = Some("Enter a model ID or choose one from the catalog.".into());
+            self.error = Some(
+                self.language
+                    .text(
+                        "Enter a model ID or choose one from the catalog.",
+                        "请填写模型 ID，或从目录选一个。",
+                    )
+                    .into(),
+            );
             return None;
         }
         Some(Request::SaveModelConnection(
@@ -436,16 +467,19 @@ impl Panel {
     }
 
     pub(super) fn title(&self) -> &'static str {
+        let language = self.language;
         match self.step {
-            Step::Name => "Add model profile",
-            Step::Protocol => "Connection · API protocol",
-            Step::Endpoint => "Connection · Base URL",
-            Step::Authentication => "Connection · Authentication",
-            Step::Secret if self.auth == Auth::File => "Connection · API key file",
-            Step::Secret => "Connection · API key",
-            Step::Model => "Connection · Model and save",
-            Step::Catalog => "Browse connection catalog",
-            Step::Effort => "Connection · Thinking effort",
+            Step::Name => language.text("Add model profile", "添加模型"),
+            Step::Protocol => language.text("Connection · API protocol", "选择对话协议"),
+            Step::Endpoint => language.text("Connection · Base URL", "填写 Base URL"),
+            Step::Authentication => language.text("Connection · Authentication", "选择连接方式"),
+            Step::Secret if self.auth == Auth::File => {
+                language.text("Connection · API key file", "选择密钥文件")
+            }
+            Step::Secret => language.text("Connection · API key", "填写 API 密钥"),
+            Step::Model => language.text("Connection · Model and save", "选择模型并保存"),
+            Step::Catalog => language.text("Browse connection catalog", "从连接获取模型"),
+            Step::Effort => language.text("Connection · Thinking effort", "设置模型的思考强度"),
         }
     }
 
@@ -460,12 +494,21 @@ impl Panel {
     }
 
     pub(super) fn draw(&self, frame: &mut Frame<'_>, body: Rect, palette: &Palette) {
+        let language = self.language;
         let help = match self.step {
-            Step::Model => "F5 Browse   F3 Thinking   Enter Save",
-            Step::Catalog if self.catalog.cursor().is_some() => "Enter Pick   F5 Reload   F6 More",
-            Step::Catalog => "Enter Pick   F5 Reload",
-            Step::Protocol | Step::Authentication | Step::Effort => "↑ ↓ Select   Enter Continue",
-            _ => "Enter Continue",
+            Step::Model => language.text(
+                "F5 Browse   F3 Thinking   Enter Save",
+                "F5 获取模型   F3 思考强度   Enter 保存",
+            ),
+            Step::Catalog if self.catalog.cursor().is_some() => language.text(
+                "Enter Pick   F5 Reload   F6 More",
+                "Enter 选用   F5 刷新   F6 下一页",
+            ),
+            Step::Catalog => language.text("Enter Pick   F5 Reload", "Enter 选用   F5 刷新"),
+            Step::Protocol | Step::Authentication | Step::Effort => {
+                language.text("↑ ↓ Select   Enter Continue", "↑↓ 选择   Enter 下一步")
+            }
+            _ => language.text("Enter Continue", "Enter 下一步"),
         };
         let mut foot = vec![Line::styled(help, palette.quiet)];
         if let Some(error) = &self.error {
@@ -482,7 +525,7 @@ impl Panel {
                 frame,
                 main,
                 &self.name,
-                "Profile name",
+                language.text("Profile name", "给这个模型起个名字"),
                 "Letters, digits, hyphens and underscores.",
                 palette,
             ),
@@ -500,8 +543,11 @@ impl Panel {
                 frame,
                 main,
                 &self.endpoint,
-                "Provider default",
-                "Enter the API root, or leave blank for the default.",
+                language.text("Provider default", "使用默认地址"),
+                language.text(
+                    "Enter the API root, or leave blank for the default.",
+                    "填写服务地址，留空使用协议的默认地址。",
+                ),
                 palette,
             ),
             Step::Authentication => {
@@ -511,9 +557,15 @@ impl Panel {
                     .position(|auth| *auth == self.auth)
                     .unwrap_or(0);
                 let explanation = if self.can_keep() {
-                    "Choose how to authenticate."
+                    language.text(
+                        "Choose how to authenticate.",
+                        "选择如何连接，也可以沿用当前密钥。",
+                    )
                 } else {
-                    "Choose credentials for this connection."
+                    language.text(
+                        "Choose credentials for this connection.",
+                        "为这条连接设置密钥。",
+                    )
                 };
                 let [header, list] =
                     Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(main);
@@ -521,7 +573,10 @@ impl Panel {
                 render_list(
                     frame,
                     list,
-                    options.iter().map(|auth| auth.label().into()).collect(),
+                    options
+                        .iter()
+                        .map(|auth| auth.label(language).into())
+                        .collect(),
                     selected,
                     palette.choice,
                 );
@@ -530,15 +585,18 @@ impl Panel {
                 frame,
                 main,
                 &self.key_file,
-                "Path to key file",
-                "Absolute path or relative to config.toml.",
+                language.text("Path to key file", "密钥文件路径"),
+                language.text(
+                    "Absolute path or relative to config.toml.",
+                    "可填绝对路径，或相对 config.toml 的路径。",
+                ),
                 palette,
             ),
             Step::Secret => {
                 let [row, status] =
                     Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(main);
                 let prompt = if self.secret.is_empty() {
-                    "› Paste API key".into()
+                    language.text("› Paste API key", "› 粘贴 API 密钥").into()
                 } else {
                     format!(
                         "› {}",
@@ -552,23 +610,33 @@ impl Panel {
                 };
                 frame.render_widget(Paragraph::new(prompt).style(palette.rail), row);
                 frame.render_widget(
-                    Line::styled("Your key will be stored privately.", palette.quiet),
+                    Line::styled(
+                        language.text(
+                            "Your key will be stored privately.",
+                            "密钥会单独保存在本机。",
+                        ),
+                        palette.quiet,
+                    ),
                     status,
                 );
             }
             Step::Model => {
-                let effort = self.effort.as_deref().unwrap_or("provider default");
+                let effort = self.effort.as_deref().map_or_else(
+                    || language.text("provider default", "由服务决定").into(),
+                    |value| reasoning_label(language, value),
+                );
+                let label = language.text("Thinking: ", "思考强度：");
                 self.draw_entry(
                     frame,
                     main,
                     &self.model,
                     "Model ID",
-                    &format!("Thinking: {effort}"),
+                    &format!("{label}{effort}"),
                     palette,
                 );
             }
             Step::Catalog => {
-                let status = self.catalog.status(self.search.text());
+                let status = self.catalog.localized_status(self.search.text(), language);
                 let status_text = Paragraph::new(status)
                     .style(palette.quiet)
                     .wrap(Wrap { trim: true });
@@ -583,22 +651,28 @@ impl Panel {
                     Constraint::Min(0),
                 ])
                 .areas(main);
-                draw_field(frame, input, &self.search, "Search model IDs", palette);
+                draw_field(
+                    frame,
+                    input,
+                    &self.search,
+                    language.text("Search model IDs", "搜索模型 ID"),
+                    palette,
+                );
                 frame.render_widget(status_text, note);
                 self.catalog
                     .draw(frame, list, self.search.text(), palette.choice);
             }
             Step::Effort => {
-                let labels = std::iter::once("Provider default")
-                    .chain(
-                        MODEL_ROUTES[self.route]
-                            .provider
-                            .reasoning_efforts()
-                            .iter()
-                            .map(|effort| effort.as_str()),
-                    )
-                    .map(str::to_owned)
-                    .collect();
+                let labels =
+                    std::iter::once(language.text("Provider default", "由服务决定").to_owned())
+                        .chain(
+                            MODEL_ROUTES[self.route]
+                                .provider
+                                .reasoning_efforts()
+                                .iter()
+                                .map(|effort| reasoning_label(language, effort.as_str())),
+                        )
+                        .collect();
                 render_list(frame, main, labels, self.effort_index, palette.choice);
             }
         }

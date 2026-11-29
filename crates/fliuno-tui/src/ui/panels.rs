@@ -349,6 +349,7 @@ impl App {
             }
             Layer::Commands(_) => (66, 17),
             Layer::Language(_) => (54, 11),
+            Layer::Updates(_) => (78, 14),
             Layer::ModelPicker(picker) => (
                 if picker.editing_connection() { 56 } else { 66 },
                 picker.preferred_height(),
@@ -404,6 +405,10 @@ impl App {
                 ),
             ),
             Layer::ModelPicker(picker) => (picker.title().into(), picker.actions()),
+            Layer::Updates(panel) => (
+                self.language.text("Fliuno updates", "Fliuno 更新").into(),
+                panel.actions(self.language),
+            ),
             Layer::Language(_) => (
                 self.language.text("Interface language", "界面语言").into(),
                 self.language.text(
@@ -796,6 +801,7 @@ impl App {
             Layer::ProjectGuide(panel) => {
                 panel.draw(frame, body, self.language, &self.palette, &self.message)
             }
+            Layer::Updates(panel) => render_text(frame, body, &panel.text(self.language), 0),
             Layer::Diagnostics(text, scroll) => {
                 let state = if self.online {
                     ""

@@ -17,6 +17,7 @@ pub(crate) mod setup;
 mod setup_catalog;
 mod supplier_settings;
 mod transcript;
+mod update_panel;
 mod workbench;
 
 use commands::{Command, CommandAction, CommandMenu, CommandOrigin};
@@ -63,6 +64,7 @@ const DRAFT_LIMIT: usize = 48 * 1024;
 enum Layer {
     Commands(CommandMenu),
     Language(language::Panel),
+    Updates(update_panel::Panel),
     ModelPicker(Box<model_picker::Picker>),
     Inbox(usize),
     History(usize),
@@ -204,6 +206,7 @@ pub struct App {
     online: bool,
     model: Option<String>,
     model_profiles: bool,
+    model_reasoning: bool,
     supplier_settings: bool,
     supplier_catalog: bool,
     read_rules: bool,
@@ -233,6 +236,8 @@ pub struct App {
     detail: Option<Box<Detail>>,
     activity: Vec<activity::Preview>,
     scroll: Cell<usize>,
+    activity_tick: std::time::Instant,
+    activity_frame: usize,
     scroll_anchor: Cell<Option<transcript::Anchor>>,
     transcript: Transcript,
     rendered_scroll: Cell<usize>,
@@ -262,6 +267,7 @@ impl App {
             online: false,
             model: None,
             model_profiles: false,
+            model_reasoning: false,
             supplier_settings: false,
             supplier_catalog: false,
             read_rules: false,
@@ -291,6 +297,8 @@ impl App {
             detail: None,
             activity: Vec::new(),
             scroll: Cell::new(0),
+            activity_tick: std::time::Instant::now(),
+            activity_frame: 0,
             scroll_anchor: Cell::new(None),
             transcript: Transcript::default(),
             rendered_scroll: Cell::new(0),
@@ -421,6 +429,9 @@ impl App {
             };
             self.update(update);
             changed = true;
+        }
+        if let Layer::Updates(panel) = &mut self.layer {
+            changed |= panel.poll();
         }
         self.sync(worker);
         changed
@@ -564,9 +575,10 @@ impl App {
         self.plan_only = !self.plan_only;
         self.key = uuid::Uuid::new_v4().to_string();
         self.message = if self.plan_only {
-            "Plan mode enabled"
+            self.language.text("Plan mode enabled", "已切到只做计划")
         } else {
-            "Execution mode enabled"
+            self.language
+                .text("Execution mode enabled", "已切回实际执行")
         }
         .into();
     }
@@ -592,6 +604,7 @@ impl App {
                 workspace,
                 model,
                 model_profiles,
+                model_reasoning,
                 supplier_settings,
                 supplier_catalog,
                 read_rules,
@@ -602,6 +615,7 @@ impl App {
                 self.online = true;
                 self.model = model.and_then(model_label);
                 self.model_profiles = model_profiles;
+                self.model_reasoning = model_reasoning;
                 self.supplier_settings = supplier_settings;
                 self.supplier_catalog = supplier_catalog;
                 self.read_rules = read_rules;
@@ -992,6 +1006,7 @@ impl App {
                 self.online = false;
                 self.model = None;
                 self.model_profiles = false;
+                self.model_reasoning = false;
                 self.supplier_settings = false;
                 self.supplier_catalog = false;
                 self.read_rules = false;
@@ -1007,6 +1022,9 @@ impl App {
             Update::ModelProfiles(profiles, default, features) => {
                 if let Layer::ModelPicker(picker) = &mut self.layer {
                     picker.install(profiles, default, features);
+                    if let Some(request) = picker.take_active_effort_request() {
+                        self.next = Some(request);
+                    }
                 }
             }
             Update::SupplierSettings(snapshot) => {
@@ -1069,10 +1087,14 @@ impl App {
                 if let Layer::ModelPicker(picker) = &self.layer {
                     self.layer = picker.return_layer();
                 }
-                self.message = self
-                    .model
-                    .as_ref()
-                    .map_or_else(String::new, |name| format!("Using {name}"));
+                self.message = self.model.as_ref().map_or_else(String::new, |name| {
+                    let prefix = self.language.text("Using", "已切换到");
+                    let effort = model
+                        .reasoning_effort
+                        .as_deref()
+                        .map_or_else(String::new, |effort| format!(" · {effort}"));
+                    format!("{prefix} {name}{effort}")
+                });
             }
             Update::ModelProfileError(error) => {
                 if let Layer::ModelPicker(picker) = &mut self.layer {
@@ -1183,6 +1205,18 @@ impl App {
         }
         if matches!(self.layer, Layer::Language(_)) {
             self.language_key(key);
+            return false;
+        }
+        if let Layer::Updates(panel) = &mut self.layer {
+            if pressed && key.code == KeyCode::Esc {
+                self.layer = if panel.return_to_draft {
+                    Layer::Edit(Edit::Task)
+                } else {
+                    Layer::None
+                };
+            } else if pressed && key.code == KeyCode::Enter {
+                panel.open_page();
+            }
             return false;
         }
         if matches!(self.layer, Layer::Deliverables(_)) {
@@ -1417,7 +1451,18 @@ impl App {
                         if self.send(worker, Request::ModelProfiles) {
                             self.layer = Layer::ModelPicker(Box::new(model_picker::Picker::new(
                                 menu.origin,
+                                self.language,
                             )));
+                        } else {
+                            self.layer = Layer::Commands(menu);
+                        }
+                        return false;
+                    }
+                    CommandAction::ModelEffort => {
+                        if self.send(worker, Request::ModelProfiles) {
+                            self.layer = Layer::ModelPicker(Box::new(
+                                model_picker::Picker::for_effort(menu.origin, self.language),
+                            ));
                         } else {
                             self.layer = Layer::Commands(menu);
                         }
@@ -1457,6 +1502,29 @@ impl App {
                         }
                         return false;
                     }
+                    CommandAction::ToggleProjectTools => {
+                        let project = self.draft_context.tool_scope != ToolScope::Project;
+                        self.draft_context.tool_scope = if project {
+                            ToolScope::Project
+                        } else {
+                            ToolScope::All
+                        };
+                        self.key = uuid::Uuid::new_v4().to_string();
+                        self.message = if project {
+                            self.language.text(
+                                "This draft will use project tools.",
+                                "这条消息将使用项目工具。",
+                            )
+                        } else {
+                            self.language.text(
+                                "This draft can use all available tools.",
+                                "这条消息可以使用全部可用工具。",
+                            )
+                        }
+                        .into();
+                        self.layer = Layer::Edit(Edit::Task);
+                        return false;
+                    }
                     CommandAction::ProjectChecks => {
                         if !self.open_project_checks(menu.origin, worker) {
                             self.layer = Layer::Commands(menu);
@@ -1471,6 +1539,12 @@ impl App {
                     }
                     CommandAction::ProjectReview => {
                         self.open_project_review(menu.origin != CommandOrigin::Workbench);
+                        return false;
+                    }
+                    CommandAction::Updates => {
+                        self.layer = Layer::Updates(update_panel::Panel::start(
+                            menu.origin != CommandOrigin::Workbench,
+                        ));
                         return false;
                     }
                     CommandAction::Help => {
@@ -1901,6 +1975,7 @@ impl App {
             | Layer::History(..)
             | Layer::Commands(_)
             | Layer::Language(_)
+            | Layer::Updates(_)
             | Layer::ProjectChecks(_)
             | Layer::ProjectGuide(_)
             | Layer::ModelPicker(_)
@@ -2559,6 +2634,14 @@ impl App {
                 search_label: None,
             });
         }
+        if self.model_reasoning && !self.busy {
+            commands.push(Command {
+                label: self.language.text("Change thinking depth", "切换思考强度"),
+                alias: Some("effort"),
+                action: CommandAction::ModelEffort,
+                search_label: Some("Change thinking depth"),
+            });
+        }
         if self.supplier_settings && !self.busy {
             commands.push(Command {
                 label: self
@@ -2577,6 +2660,25 @@ impl App {
             action: CommandAction::Language,
             search_label: None,
         });
+        if self.online
+            && !self.demo
+            && self.session.is_some()
+            && !self.busy
+            && self.model_tool_scope
+        {
+            commands.push(Command {
+                label: if self.draft_context.tool_scope == ToolScope::Project {
+                    self.language
+                        .text("Use all tools for this draft", "这条消息使用全部工具")
+                } else {
+                    self.language
+                        .text("Use project tools for this draft", "这条消息只用项目工具")
+                },
+                alias: Some("project"),
+                action: CommandAction::ToggleProjectTools,
+                search_label: Some("Use project tools"),
+            });
+        }
         if self.online && self.project_checks && self.workspace.is_some() && !self.busy {
             commands.push(Command {
                 label: self.language.text("List project checks", "查看项目检查"),
@@ -2614,6 +2716,12 @@ impl App {
         commands.extend(self.commands().into_iter().map(|((en, zh), key)| {
             Command::shortcut(self.language.text(en, zh), key).with_search_label(en)
         }));
+        commands.push(Command {
+            label: self.language.text("Check for updates", "检查更新"),
+            alias: Some("update"),
+            action: CommandAction::Updates,
+            search_label: Some("Check for updates"),
+        });
         let query = menu.query.to_lowercase();
         commands.retain(|command| command.matches(menu.origin, &query));
         if !query.is_empty() {
@@ -3195,26 +3303,6 @@ fn ellipsis(text: &str, width: usize) -> String {
     out
 }
 
-fn path_tail(path: &str, width: usize) -> String {
-    if path.width() <= width {
-        return path.to_owned();
-    }
-    if width == 0 {
-        return String::new();
-    }
-    let mut start = path.len();
-    let mut remaining = width - 1;
-    for (index, cluster) in path.grapheme_indices(true).rev() {
-        let cells = cluster.width();
-        if cells > remaining {
-            break;
-        }
-        start = index;
-        remaining -= cells;
-    }
-    format!("…{}", &path[start..])
-}
-
 fn session_name(session: &Session) -> String {
     clean(session.title.as_deref().unwrap_or("Untitled session"))
 }
@@ -3345,6 +3433,21 @@ fn append(lines: &mut Vec<Line<'static>>, value: &str) {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn update_is_discoverable_without_a_session_and_respects_command_filter() {
+        let app = App::new(false, Theme::Auto, Language::SimplifiedChinese, None);
+        let mut menu = CommandMenu::new(CommandOrigin::Workbench);
+        menu.query = "检查更新".into();
+        let commands = app.filtered_commands(&menu);
+        assert_eq!(commands.len(), 1);
+        assert!(matches!(commands[0].action, CommandAction::Updates));
+        menu.origin = CommandOrigin::Slash;
+        menu.query = "update".into();
+        assert_eq!(app.filtered_commands(&menu)[0].alias, Some("update"));
+        menu.query = "not-a-command".into();
+        assert!(app.filtered_commands(&menu).is_empty());
+    }
 
     #[test]
     fn opens_the_same_pending_approval_after_refresh_and_drops_stale_or_cancelled_open() {

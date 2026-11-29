@@ -59,8 +59,14 @@ impl OpenAiProvider {
         tools: &[ToolSpec],
         streaming: bool,
     ) -> Result<Value, ModelError> {
-        let mut body =
-            request(&self.model, task, tools, streaming).map_err(ModelError::NotDispatched)?;
+        let mut body = request(
+            &self.model,
+            task,
+            tools,
+            streaming,
+            self.http.compact_agent_prompt(),
+        )
+        .map_err(ModelError::NotDispatched)?;
         if let Some(output) = self.http.max_output_tokens() {
             body["max_output_tokens"] = json!(output);
         }
@@ -73,9 +79,17 @@ impl OpenAiProvider {
 
 /// The original output items include reasoning tokens/signatures and call IDs.
 /// Keep them instead of reconstructing a lossy assistant message.
-fn request(model: &str, task: &Task, tools: &[ToolSpec], streaming: bool) -> Result<Value, String> {
+fn request(
+    model: &str,
+    task: &Task,
+    tools: &[ToolSpec],
+    streaming: bool,
+    compact_prompt: bool,
+) -> Result<Value, String> {
     let mut input = Vec::new();
-    if let Some(history) = fliuno_core::task_context_prompt(task).map_err(|e| e.to_string())? {
+    let prompt = fliuno_core::model_request_prompt(task, tools, compact_prompt)
+        .map_err(|error| error.to_string())?;
+    if let Some(history) = prompt.history {
         input.push(json!({"role":"user","content":history}));
     }
     for message in &task.messages {
@@ -105,7 +119,7 @@ fn request(model: &str, task: &Task, tools: &[ToolSpec], streaming: bool) -> Res
         }
     }
     let mut body = json!({"model":model, "store":false, "input":input, "parallel_tool_calls":false, "include":["reasoning.encrypted_content"],
-        "instructions":fliuno_core::agent_instructions(),
+        "instructions":prompt.instructions,
         "tools":tools.iter().map(|tool| json!({"type":"function", "name":tool.name, "description":tool.description,
             "parameters":tool.input_schema, "strict":false})).collect::<Vec<_>>()
     });

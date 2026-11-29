@@ -133,7 +133,20 @@ impl RpcServer {
         let id = profile.profile.as_deref();
         let (revision, model) =
             Settings::read_model_for_edit(&catalog.path, id).map_err(Error::Invalid)?;
-        Ok(edit_view(id, revision, model))
+        let discovered = profile
+            .discover_reasoning
+            .then(|| fliuno_providers::check_model_connection(&model).reasoning)
+            .flatten();
+        let mut view = edit_view(id, revision, model);
+        if let Some(reasoning) = discovered {
+            if let Some(advertised) = reasoning.advertised_efforts {
+                view.configurable_efforts
+                    .retain(|option| advertised.contains(option));
+            } else if reasoning.supports_thinking == Some(false) {
+                view.configurable_efforts.clear();
+            }
+        }
+        Ok(view)
     }
 
     pub(super) fn save_model_profile_edit(
@@ -187,23 +200,44 @@ impl RpcServer {
     ) -> Result<ModelProfileEntry, RpcError> {
         let profile = params.profile;
         let catalog = self.model_profile_catalog()?;
-        if !params.reload && profile == catalog.active {
+        if !params.reload && params.reasoning_override.is_none() && profile == catalog.active {
             return self.active_model_profile(profile);
         }
-        let settings = Settings::load(&catalog.path).map_err(Error::Invalid)?;
-        let model = if let Some(id) = profile.as_deref() {
+        let (revision, settings) =
+            Settings::read_for_supplier_edit(&catalog.path).map_err(Error::Invalid)?;
+        if params
+            .settings_revision
+            .is_some_and(|expected| expected != revision)
+        {
+            return Err(Error::Conflict(
+                "Model configuration changed. Reopen the picker and try again.".into(),
+            )
+            .into());
+        }
+        let mut model = if let Some(id) = profile.as_deref() {
             settings
                 .model_for_launch(Some(id))
                 .map_err(Error::Invalid)?
+                .clone()
         } else {
-            &settings.model
+            settings.model
         };
+        if let Some(effort) = params.reasoning_override {
+            model.reasoning_effort = match effort.as_str() {
+                "default" => None,
+                _ => Some(
+                    serde_json::from_value(serde_json::Value::String(effort))
+                        .map_err(|_| Error::Invalid("Unknown reasoning effort".into()))?,
+                ),
+            };
+            model.validate_reasoning_effort().map_err(Error::Invalid)?;
+        }
         if matches!(model.provider, Provider::Demo) {
             return Err(Error::Invalid("Choose a configured live model".into()).into());
         }
         self.kernel()?.require_model_switch_ready()?;
         let (provider_name, provider) =
-            fliuno_providers::from_settings(model).map_err(Error::Invalid)?;
+            fliuno_providers::from_settings(&model).map_err(Error::Invalid)?;
         self.kernel()?.replace_model_provider(provider)?;
         self.provider_name = provider_name;
         if let Some(catalog) = &mut self.model_profiles {
@@ -404,7 +438,7 @@ api_key_file = "missing.key"
         let (name, provider) = fliuno_providers::from_settings(&settings.model).unwrap();
         let kernel = Kernel::in_memory(provider).unwrap();
         let mut server = RpcServer::with_provider(kernel, name);
-        server.enable_local_model_profiles(config, None);
+        server.enable_local_model_profiles(config.clone(), None);
         let initialize = json!({"protocolVersion":"0.1","clientName":"profile-contract-test"});
         let info = rpc(&mut server, "initialize", initialize.clone());
         assert_eq!(info["capabilities"]["modelProfiles"], true);
@@ -429,6 +463,11 @@ api_key_file = "missing.key"
                 .as_str()
                 .unwrap()
                 .contains("existing model work")
+        );
+        failure(
+            &mut server,
+            "modelProfiles/select",
+            json!({"profile":null,"reasoningOverride":"high"}),
         );
         let check = rpc(&mut server, "models/check", json!({"profile":"invalid"}));
         assert_eq!(check["configuration"], "ready");
@@ -532,6 +571,38 @@ api_key_file = "missing.key"
         let selected = rpc(&mut server, "modelProfiles/select", json!({"profile":null}));
         assert_eq!(selected["profile"], Value::Null);
         assert_eq!(selected["model"], "default-model");
+        let before = std::fs::read(&config).unwrap();
+        let edit = rpc(
+            &mut server,
+            "modelProfiles/getEdit",
+            json!({"profile":null}),
+        );
+        failure(
+            &mut server,
+            "modelProfiles/select",
+            json!({"profile":null,"reasoningOverride":"high","settingsRevision":"stale"}),
+        );
+        assert_eq!(
+            rpc(
+                &mut server,
+                "modelProfiles/select",
+                json!({"profile":null,"reasoningOverride":"high","settingsRevision":edit["revision"]})
+            )["reasoningEffort"],
+            "high"
+        );
+        assert_eq!(
+            rpc(&mut server, "modelProfiles/list", json!({}))["active"]["reasoningEffort"],
+            "high"
+        );
+        assert_eq!(
+            rpc(
+                &mut server,
+                "modelProfiles/select",
+                json!({"profile":null,"reasoningOverride":"default"})
+            )["reasoningEffort"],
+            Value::Null
+        );
+        assert_eq!(std::fs::read(&config).unwrap(), before);
         drop(attached);
         drop(server);
         std::fs::remove_dir_all(root).unwrap();

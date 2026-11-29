@@ -475,6 +475,9 @@ pub(super) struct Binding {
     id: Editor,
     model: Editor,
     catalog: super::super::setup_catalog::Catalog,
+    discovered: Option<fliuno_protocol::ProviderModel>,
+    importing: bool,
+    catalog_route: Option<usize>,
     search: Editor,
     browse: bool,
     supplier: usize,
@@ -526,6 +529,9 @@ impl Binding {
                 256,
             ),
             catalog: Default::default(),
+            discovered: None,
+            importing: false,
+            catalog_route: None,
             search: Editor::default(),
             browse,
             supplier,
@@ -533,6 +539,16 @@ impl Binding {
             effort,
             review: ReviewScroll::default(),
         }
+    }
+
+    pub fn import(snapshot: &ModelSupplierSnapshot, supplier: usize) -> (Self, Request) {
+        let mut draft = Self::new(None, snapshot, true);
+        draft.supplier = supplier;
+        draft.route = Self::default_route(&snapshot.suppliers[supplier]);
+        draft.importing = true;
+        draft.step = BindingStep::Catalog;
+        let request = draft.query(snapshot, None);
+        (draft, request)
     }
 
     fn default_route(supplier: &ModelSupplierEntry) -> usize {
@@ -567,6 +583,19 @@ impl Binding {
                 .provider
                 .reasoning_efforts()
                 .iter()
+                .filter(|value| {
+                    self.discovered
+                        .as_ref()
+                        .filter(|model| model.id == self.model.text().trim())
+                        .is_none_or(|model| {
+                            model
+                                .reasoning_efforts
+                                .as_ref()
+                                .map_or(model.supports_thinking != Some(false), |efforts| {
+                                    efforts.iter().any(|effort| effort == value.as_str())
+                                })
+                        })
+                })
                 .map(|value| (value.as_str(), Some(value.as_str()))),
         )
     }
@@ -597,11 +626,11 @@ impl Binding {
             BindingStep::Catalog => Some([
                 if self.catalog.selected(self.search.text()).is_some() {
                     language.text(
-                        "Enter Pick  ·  Esc Back to manual ID",
-                        "Enter 选用  ·  Esc 返回手填",
+                        "Enter Pick  ·  Esc Back  ·  F2 Protocol",
+                        "Enter 选这个模型  ·  Esc 返回  ·  F2 换协议",
                     )
                 } else {
-                    language.text("Esc Back to manual ID", "Esc 返回手填")
+                    language.text("Esc Back  ·  F2 Protocol", "Esc 返回  ·  F2 换协议")
                 },
                 if self.catalog.cursor().is_some() {
                     language.text(
@@ -642,10 +671,23 @@ impl Binding {
         if !busy && event.kind == KeyEventKind::Press {
             match event.code {
                 KeyCode::Enter => {
-                    if let Some(id) = self.catalog.selected(self.search.text()) {
-                        self.model = editor(id, 256);
-                        self.step = BindingStep::Model;
+                    if let Some(model) = self.catalog.selected_entry(self.search.text()).cloned() {
+                        self.model = editor(&model.id, 256);
+                        self.effort = 0;
+                        if self.importing {
+                            let suggested = profile_id_for_model(&model.id, snapshot);
+                            self.id = editor(&suggested, 48);
+                            self.step = BindingStep::Name;
+                        } else {
+                            self.step = BindingStep::Model;
+                        }
+                        self.discovered = Some(model);
                     }
+                    return None;
+                }
+                KeyCode::F(2) => {
+                    self.catalog_route = Some(self.route);
+                    self.step = BindingStep::Protocol;
                     return None;
                 }
                 KeyCode::F(5) => return Some(self.query(snapshot, None)),
@@ -670,13 +712,21 @@ impl Binding {
 
     pub fn back(&mut self) -> bool {
         self.review.reset();
+        if let Some(route) = self.catalog_route.take() {
+            self.route = route;
+            self.step = BindingStep::Catalog;
+            return false;
+        }
         self.step = match self.step {
+            BindingStep::Name if self.importing => BindingStep::Catalog,
             BindingStep::Name => return true,
             BindingStep::Supplier if self.original.is_some() => return true,
             BindingStep::Supplier => BindingStep::Name,
             BindingStep::Protocol => BindingStep::Supplier,
             BindingStep::Model => BindingStep::Protocol,
+            BindingStep::Catalog if self.importing => return true,
             BindingStep::Catalog => BindingStep::Model,
+            BindingStep::Effort if self.importing => BindingStep::Name,
             BindingStep::Effort => BindingStep::Model,
             BindingStep::Review => BindingStep::Effort,
         };
@@ -741,7 +791,11 @@ impl Binding {
                             )
                             .into());
                     }
-                    BindingStep::Supplier
+                    if self.importing {
+                        BindingStep::Effort
+                    } else {
+                        BindingStep::Supplier
+                    }
                 }
                 BindingStep::Supplier => {
                     if supplier.credential == ModelProfileCredentialStatus::Unconfigured {
@@ -757,6 +811,14 @@ impl Binding {
                         self.effort = 0;
                     }
                     BindingStep::Protocol
+                }
+                BindingStep::Protocol if self.catalog_route.is_some() => {
+                    if self.catalog_route.take() != Some(self.route) {
+                        self.discovered = None;
+                        self.effort = 0;
+                    }
+                    self.step = BindingStep::Catalog;
+                    return Ok(Some(self.query(snapshot, None)));
                 }
                 BindingStep::Protocol => BindingStep::Model,
                 BindingStep::Model => {
@@ -807,6 +869,7 @@ impl Binding {
                 step(event.code, &mut self.supplier, snapshot.suppliers.len());
                 if old != self.supplier {
                     self.route = Self::default_route(&snapshot.suppliers[self.supplier]);
+                    self.discovered = None;
                     self.effort = 0;
                 }
             }
@@ -816,7 +879,10 @@ impl Binding {
                 step(event.code, &mut index, routes.len());
                 if self.route != routes[index] {
                     self.route = routes[index];
-                    self.effort = 0;
+                    if self.catalog_route.is_none() {
+                        self.discovered = None;
+                        self.effort = 0;
+                    }
                 }
             }
             BindingStep::Model => text_input(&mut self.model, event, 256),
@@ -899,7 +965,11 @@ impl Binding {
                 frame.render_widget(
                     Line::from(vec![
                         Span::styled(language.text("Supplier: ", "供应商："), palette.quiet),
-                        Span::raw(&supplier.id),
+                        Span::raw(format!(
+                            "{} · {}",
+                            supplier.id,
+                            MODEL_ROUTES[self.route].protocol.as_str()
+                        )),
                     ]),
                     heading,
                 );
@@ -918,7 +988,21 @@ impl Binding {
                 frame,
                 area,
                 palette,
-                language.text("Reasoning effort", "思考强度"),
+                if self.discovered.as_ref().is_some_and(|model| {
+                    model.id == self.model.text().trim()
+                        && (model.reasoning_efforts.is_some()
+                            || model.supports_thinking == Some(false))
+                }) {
+                    language.text(
+                        "Reasoning · Reported by the service",
+                        "思考强度 · 服务已声明",
+                    )
+                } else {
+                    language.text(
+                        "Reasoning · Choose if your model supports it",
+                        "思考强度 · 请按模型实际支持的档位选择",
+                    )
+                },
                 self.efforts()
                     .map(|(label, value)| {
                         if value.is_none() {
@@ -959,4 +1043,37 @@ impl Binding {
             ),
         }
     }
+}
+
+fn profile_id_for_model(model: &str, snapshot: &ModelSupplierSnapshot) -> String {
+    let mut base: String = model
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .take(40)
+        .collect();
+    base = base.trim_matches('-').to_owned();
+    if base.is_empty() {
+        base.push_str("model");
+    }
+    let exists = |id: &str| {
+        snapshot
+            .models
+            .iter()
+            .any(|entry| entry.profile.as_deref() == Some(id))
+    };
+    if !exists(&base) {
+        return base;
+    }
+    (2..=snapshot.models.len() + 1)
+        .find_map(|suffix| {
+            let id = format!("{base}-{suffix}");
+            (!exists(&id)).then_some(id)
+        })
+        .unwrap_or(base)
 }

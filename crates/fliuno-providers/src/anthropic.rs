@@ -57,8 +57,14 @@ impl AnthropicProvider {
         tools: &[ToolSpec],
         streaming: bool,
     ) -> Result<Value, ModelError> {
-        let mut body =
-            request(&self.model, task, tools, streaming).map_err(ModelError::NotDispatched)?;
+        let mut body = request(
+            &self.model,
+            task,
+            tools,
+            streaming,
+            self.http.compact_agent_prompt(),
+        )
+        .map_err(ModelError::NotDispatched)?;
         if let Some(output) = self.http.max_output_tokens() {
             body["max_tokens"] = json!(output);
         }
@@ -69,9 +75,17 @@ impl AnthropicProvider {
     }
 }
 
-fn request(model: &str, task: &Task, tools: &[ToolSpec], streaming: bool) -> Result<Value, String> {
+fn request(
+    model: &str,
+    task: &Task,
+    tools: &[ToolSpec],
+    streaming: bool,
+    compact_prompt: bool,
+) -> Result<Value, String> {
     let mut messages = Vec::new();
-    if let Some(history) = fliuno_core::task_context_prompt(task).map_err(|e| e.to_string())? {
+    let prompt = fliuno_core::model_request_prompt(task, tools, compact_prompt)
+        .map_err(|error| error.to_string())?;
+    if let Some(history) = prompt.history {
         messages.push(json!({"role":"user","content":history}));
     }
     for message in &task.messages {
@@ -97,7 +111,7 @@ fn request(model: &str, task: &Task, tools: &[ToolSpec], streaming: bool) -> Res
         }
     }
     let mut body = json!({"model":model,"max_tokens":8192,"messages":messages,"stream":streaming,
-        "system":fliuno_core::agent_instructions()
+        "system":prompt.instructions
     });
     if !tools.is_empty() {
         body["tool_choice"] = json!({"type":"auto","disable_parallel_tool_use":true});

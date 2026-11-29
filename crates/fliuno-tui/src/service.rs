@@ -189,6 +189,7 @@ pub enum TranscriptPage {
 }
 
 pub struct ModelProfileFeatures {
+    pub reasoning: bool,
     pub edit: bool,
     pub connection: bool,
 }
@@ -198,6 +199,7 @@ pub enum Update {
         workspace: Workspace,
         model: Option<String>,
         model_profiles: bool,
+        model_reasoning: bool,
         supplier_settings: bool,
         supplier_catalog: bool,
         read_rules: bool,
@@ -553,6 +555,7 @@ fn serve(
                         .as_str()
                         .map(str::to_owned);
                     let model_profiles = server.supports("modelProfiles");
+                    let model_reasoning = server.supports("modelReasoningOverride");
                     let supplier_settings = server.supports("modelSupplierSettings");
                     let supplier_catalog = server.supports("modelSupplierCatalog");
                     let read_rules = server.supports("workspaceReadRules");
@@ -564,6 +567,7 @@ fn serve(
                         workspace,
                         model,
                         model_profiles,
+                        model_reasoning,
                         supplier_settings,
                         supplier_catalog,
                         read_rules,
@@ -985,6 +989,7 @@ impl Service {
                         profiles,
                         default,
                         ModelProfileFeatures {
+                            reasoning: self.supports("modelReasoningOverride"),
                             edit: self.supports("modelProfileEditing"),
                             connection: self.supports("modelProfileConnections"),
                         },

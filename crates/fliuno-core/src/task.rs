@@ -473,7 +473,7 @@ fn model_step_budget_spent(task: &Task) -> bool {
     remaining_model_steps(task.max_model_steps, task.model_steps) == 0
 }
 
-fn remaining_model_steps(limit: Option<u32>, attempts: u32) -> u32 {
+pub(crate) fn remaining_model_steps(limit: Option<u32>, attempts: u32) -> u32 {
     limit
         .unwrap_or(DEFAULT_TASK_MODEL_STEPS)
         .saturating_sub(attempts)

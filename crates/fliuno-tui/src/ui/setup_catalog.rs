@@ -213,9 +213,11 @@ impl Catalog {
     }
 
     pub(super) fn selected(&self, text: &str) -> Option<&str> {
-        self.matches(text)
-            .nth(self.index)
-            .map(|entry| entry.id.as_str())
+        self.selected_entry(text).map(|entry| entry.id.as_str())
+    }
+
+    pub(super) fn selected_entry(&self, text: &str) -> Option<&ProviderModel> {
+        self.matches(text).nth(self.index)
     }
 
     pub(super) fn reset_selection(&mut self) {
@@ -225,10 +227,6 @@ impl Catalog {
     pub(super) fn navigate(&mut self, key: KeyCode, text: &str) {
         let count = self.matches(text).count();
         step(key, &mut self.index, count);
-    }
-
-    pub(super) fn status(&self, text: &str) -> &'static str {
-        self.localized_status(text, Language::English)
     }
 
     pub(super) fn localized_status(&self, text: &str, language: Language) -> &'static str {

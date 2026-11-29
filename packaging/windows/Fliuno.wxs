@@ -1,4 +1,5 @@
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package Name="Fliuno"
            Manufacturer="AuronaLabs"
            Version="$(FliunoVersion)"
@@ -9,12 +10,40 @@
                   DowngradeErrorMessage="A newer version of Fliuno is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
+    <Property Id="INSTALLFOLDER" Secure="yes" />
+    <Property Id="PREVIOUSINSTALLFOLDER">
+      <RegistrySearch Id="FindPreviousDirectory" Root="HKLM" Key="Software\AuronaLabs\Fliuno"
+                      Name="InstallDirectory" Type="raw" Bitness="always64" />
+    </Property>
+    <!-- Prefer an explicit INSTALLFOLDER over the previous path in both UI and quiet installs. -->
+    <SetProperty Id="INSTALLFOLDER" Value="[PREVIOUSINSTALLFOLDER]" Before="CostFinalize"
+                 Sequence="both" Condition="NOT INSTALLFOLDER AND PREVIOUSINSTALLFOLDER" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/AuronaLabs/Fliuno" />
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <!-- There is no project EULA; go directly between Welcome and Destination. -->
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg"
+               Condition="NOT Installed" Order="10" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="10" />
+    </UI>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Fliuno">
         <Component Id="TerminalClient" Guid="*">
-          <File Id="FliunoExe" Source="$(BinDir)\fliuno.exe" KeyPath="yes" />
+          <File Id="FliunoExe" Source="$(BinDir)\fliuno.exe" KeyPath="yes">
+            <Shortcut Id="FliunoStartMenu" Directory="ProgramMenuFolder" Name="Fliuno"
+                      Description="Open the Fliuno workbench" Advertise="yes"
+                      Arguments="--start-menu" WorkingDirectory="INSTALLFOLDER" />
+          </File>
           <Environment Id="FliunoPath" Name="PATH" Value="[INSTALLFOLDER]"
                        Action="set" Part="last" System="yes" />
+        </Component>
+        <Component Id="InstallDirectoryRecord" Guid="*">
+          <RegistryValue Root="HKLM" Key="Software\AuronaLabs\Fliuno" Name="InstallDirectory"
+                         Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
         </Component>
         <Component Id="AppServer" Guid="*">
           <File Id="FliunoAppServerExe" Source="$(BinDir)\fliuno-app-server.exe" KeyPath="yes" />
@@ -25,6 +54,7 @@
     <Feature Id="FliunoWorkBench" Title="Fliuno" Level="1">
       <ComponentRef Id="TerminalClient" />
       <ComponentRef Id="AppServer" />
+      <ComponentRef Id="InstallDirectoryRecord" />
     </Feature>
   </Package>
 </Wix>

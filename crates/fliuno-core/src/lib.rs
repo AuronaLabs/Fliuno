@@ -39,7 +39,10 @@ pub use agent::{
     AgentBackend, AgentCommand, AgentObservation, AgentObserver, AgentOutcome, AgentRequest,
     PreparedAgentRun, PreparedAgentSessionList,
 };
-pub use agent_prompt::{AGENT_PROMPT_VERSION, agent_instructions};
+pub use agent_prompt::{
+    AGENT_PROMPT_VERSION, ModelRequestPrompt, agent_instructions, agent_instructions_for,
+    model_request_prompt,
+};
 pub use agent_remote::{
     CompletedRemoteTaskCheck, IncomingAgentArtifact, IncomingAgentArtifactPart,
     PreparedRemoteTaskCheck,

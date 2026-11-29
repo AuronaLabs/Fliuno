@@ -23,8 +23,7 @@ baseline="$home/baseline"
 profile="$home/profile"
 runuser -u fliuno-test -- python3 "$verifier" download "$baseline_tag" linux "$baseline"
 runuser -u fliuno-test -- python3 "$verifier" seed "$profile" "$baseline/fliuno-app-server" "$baseline_version"
-sh "$root/packaging/debian/build.sh" "$baseline" "$home"
-old_package="$home/fliuno-v$baseline_version-linux-amd64.deb"
+old_package="$baseline/fliuno-v$baseline_version-linux-amd64.deb"
 
 check_installation() {
     test "$(dpkg-query -W -f='${Version}' fliuno)" = "$1"

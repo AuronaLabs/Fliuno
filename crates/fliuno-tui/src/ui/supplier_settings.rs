@@ -163,6 +163,24 @@ impl Panel {
             return None;
         }
         match key.code {
+            KeyCode::F(4) if self.browse && !self.models => {
+                let supplier = snapshot.suppliers.get(self.selected)?;
+                if supplier.credential == ModelProfileCredentialStatus::Unconfigured {
+                    self.error = Some(
+                        self.language
+                            .text(
+                                "Add the API key before fetching models.",
+                                "先填好 API 密钥，再获取模型。",
+                            )
+                            .into(),
+                    );
+                    return None;
+                }
+                let (binding, request) = Binding::import(snapshot, self.selected);
+                self.form = Some(Form::Binding(Box::new(binding)));
+                self.error = None;
+                return Some(request);
+            }
             KeyCode::Tab | KeyCode::BackTab => {
                 self.models = !self.models;
                 self.selected = 0;
@@ -248,6 +266,15 @@ impl Panel {
                 ),
             ]
         };
+        if self.form.is_none() && self.browse && !self.models {
+            hints.insert(
+                0,
+                Line::styled(
+                    language.text("F4 Fetch models", "F4 获取模型"),
+                    palette.label,
+                ),
+            );
+        }
         if let Some(Form::Binding(form)) = &self.form
             && let Some(catalog_hints) = form.catalog_hints(language)
         {

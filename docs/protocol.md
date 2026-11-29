@@ -343,6 +343,12 @@ Windows 和 Linux 上，Run 子任务通过 `--exec-config` 注册的进程工�
 
 过期的 `revision` 会拒绝写入；客户端需重新获取设置，供用户核对后再提交。列表和回执不会返回密钥内容、密钥文件路径或托管凭据的引用。更新供应商或档案并不会立即替换正在使用的模型；要应用到当前档案需显式调用 `modelProfiles/select` 并传 `reload: true`。已保存的回复身份不变。配置示例见[工作台指南](workbench.md#命名供应商)。
 
+### 本次运行的思考强度（0.0.24 开发版）
+
+本地服务器公布 `modelReasoningOverride` 后，可信客户端可在 `modelProfiles/getEdit` 传入 `discoverReasoning: true`。服务器用已保存的协议、端点和密钥检查有界目录，按精确模型 ID 收窄 `configurableEfforts`；目录未声明时返回协议可配置的选项。目录检查不生成回复。
+
+`modelProfiles/select` 可带 `reasoningOverride`（例如 `high`，或 `default` 表示省略请求档位）和编辑视图返回的 `settingsRevision`。`default` 与显式 `none` 不同。过期修订或未结束的模型工作会拒绝；成功后仅替换当前进程用于后续任务的模型实例，既有任务和保存的默认档位不变。旧客户端省略新字段时保持原行为。
+
 ### 模型尝试次数
 
 `initialize.capabilities.maxTaskModelSteps` 表示 `task/start` 和 `task/startSummary` 接受 `maxModelSteps`，取值为 `1..=32`。省略或显式填 `8` 都使用默认上限，重试时视为同一请求。外部 Agent 任务不接受该字段。显式指定非默认上限时，任务快照保留 `maxModelSteps`；已使用的次数见 `modelSteps`。

@@ -15,21 +15,23 @@
 
 **[开始真实工作](#开始真实工作)** · [使用指南](docs/workbench.md) · [文档中心](docs/README.md)
 
-[下载安装包](https://github.com/AuronaLabs/Fliuno/releases/latest) · [更新记录](CHANGELOG.md) · [0.0.23 开发记录](docs/plan-0.0.23.md)
+[下载安装包](https://github.com/AuronaLabs/Fliuno/releases/latest) · [更新记录](CHANGELOG.md) · [0.0.24 开发计划](docs/plan-0.0.24.md)
 
 > **稳定版 v0.0.23** 已提供 Windows x64 MSI、Debian 12 amd64 `.deb` 和两套便携包。[下载](https://github.com/AuronaLabs/Fliuno/releases/tag/v0.0.23) · [安装包验收](docs/execution-evidence.md#0023-安装包验收)
+
+> **0.0.24 发布候选**引入 Windows 安装目录选择、开始菜单和 `/update` 检查更新，也改进了模型目录、思考强度切换和项目 Agent。
 
 ## 开始真实工作
 
 在要工作的文件夹运行 `fliuno`。首次启动会引导你选择模型、填写可选的 Base URL，并粘贴 API 密钥或选择已有密钥文件。首次配置时按 `F8` 可切换简体中文。按 `Enter` 发送，按 `Ctrl+N` 换行，在输入框键入 `/` 查找命令。`/resume` 可续接项目对话，`/model` 可切换已配置的模型。配置、会话、审批和交付物保存在本机。模型请求会发往你配置的服务。
 
-Windows x64 可以安装 MSI，Debian amd64 可以安装 `.deb`；也可解压便携包，把 `fliuno` 和 `fliuno-app-server` 放在同一目录。[安装与校验](docs/workbench.md#安装) · [升级前备份](docs/workbench.md#从旧版升级) · [接入模型](docs/workbench.md#接入模型)
+Windows x64 可以安装 MSI，Debian amd64 可以安装 `.deb`；也可解压便携包，把 `fliuno` 和 `fliuno-app-server` 放在同一目录。[安装与校验](docs/workbench.md#安装) · [检查更新与升级](docs/workbench.md#检查更新) · [接入模型](docs/workbench.md#接入模型)
 
 ### 项目工作流
 
 在项目目录运行 `fliuno`。有 `AGENTS.md` 时，可先用 `/guide` 审阅并启用。然后输入：「找到订单折扣的实现，修复边界值错误，运行已配置的检查，并告诉我改了哪个文件。」Agent 可以从未知路径搜索源码、读取文件，并提交可审阅的小范围替换或补丁。写入前会停下来等你批准；审批先展示目标和改动，`Tab` 可查看工具参数。需要运行项目检查时，先由你在宿主配置登记程序，再审阅实际命令和输入文件。
 
-完成后用 `/changes` 查看本轮确认写入的文件、补丁和检查输出。仅需一段文字时可以直接在对话里交付；只有需要下载或写文件时，才走对应的交付流程。[项目工作流](docs/workbench.md#在项目目录里工作) · [如何配置检查](docs/setup.md#在隔离环境里运行项目检查0021)
+完成后用 `/changes` 查看本轮确认写入的文件、补丁和检查输出。仅需一段文字时可以直接在对话里交付；只有需要下载或写文件时，才走对应的交付流程。[项目工作流](docs/workbench.md#在项目目录里工作) · [如何配置检查](docs/setup.md#在隔离环境里运行项目检查0021) · [内置 Agent 提示词](docs/agent-prompt.md)
 
 ### 多供应商设置与简体中文
 
@@ -81,6 +83,6 @@ pwsh -NoProfile -File scripts/check.ps1
 
 0.0.23 加入[发送前的上下文预览和工具范围](docs/workbench.md#发送前查看上下文)。小窗口下可按需选择项目工具或无工具，先查看预计请求大小，再决定是否发送。[实测数据和发布门槛](docs/plan-0.0.23.md)。
 
-工程检查覆盖格式、Clippy、工作区测试、应用协议 Schema 和离线演示。调试、发布或验收可复用同一个专用构建缓存；在空间紧张时按[构建缓存说明](docs/setup.md#检查与演示)清理。实际终端验收和安装包门槛见[当前迭代计划](docs/plan-0.0.23.md#验收门槛)。
+工程检查覆盖格式、Clippy、工作区测试、应用协议 Schema 和离线演示。调试、发布或验收可复用同一个专用构建缓存；在空间紧张时按[构建缓存说明](docs/setup.md#检查与演示)清理。实际终端验收和安装包门槛见[当前迭代计划](docs/plan-0.0.24.md#开发与验收)。
 
 [架构与模块](docs/architecture.md) · [验收记录](docs/execution-evidence.md) · [数据库升级验证](docs/setup.md#版本升级验证) · [开发路线图](docs/roadmap.md)

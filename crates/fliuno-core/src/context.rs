@@ -324,23 +324,10 @@ pub fn context_prompt(context: Option<&TaskContext>) -> Result<Option<String>> {
 }
 
 pub fn task_context_prompt(task: &Task) -> Result<Option<String>> {
-    let history = project_context_prompt(
+    project_context_prompt(
         task.context.as_ref(),
         task.context_memory_omitted_for_budget,
-    )?;
-    if task
-        .context
-        .as_ref()
-        .is_some_and(|context| context.options.plan_only)
-    {
-        let instructions = "Planning mode is active. Investigate with the available read tools, ask necessary questions, and present an actionable plan. Do not attempt to execute the plan or change workspace files.\n";
-        Ok(Some(format!(
-            "{instructions}{}",
-            history.as_deref().unwrap_or_default()
-        )))
-    } else {
-        Ok(history)
-    }
+    )
 }
 
 pub(crate) fn project_context_prompt(

@@ -712,6 +712,13 @@ pub struct ModelProfileSelectParams {
     /// Explicitly load the saved config even when this profile is already active.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reload: bool,
+    /// Override the saved effort for this running workbench. "default" leaves
+    /// the request effort unset; "none" is an explicit provider setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_override: Option<String>,
+    /// Binds an override to the settings revision shown in its picker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_revision: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -721,6 +728,9 @@ pub struct ModelProfileEditGetParams {
     #[schemars(required, schema_with = "nullable_model_profile")]
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub profile: Option<String>,
+    /// When true, consult the provider's catalog without issuing a generation request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub discover_reasoning: bool,
 }
 
 /// Saved profile values for an editor. Never includes a credential reference.

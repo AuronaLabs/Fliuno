@@ -7,7 +7,7 @@ on:
         description: Stable release tag used for the upgrade fixture
         type: string
         required: true
-        default: v0.0.20
+        default: v0.0.23
 
 permissions:
   contents: read
@@ -35,12 +35,13 @@ jobs:
           dotnet tool install --global wix --version 6.0.2
           $env:Path = "$env:USERPROFILE\.dotnet\tools;$env:Path"
           "$env:USERPROFILE\.dotnet\tools" >> $env:GITHUB_PATH
+          wix extension add --global WixToolset.UI.wixext/6.0.2
           cargo build --locked --release -p fliuno-tui -p fliuno-app-server --bins
           $bin = (Resolve-Path -LiteralPath target/release).Path
           $version = (& "$bin\fliuno.exe" --version).Split(' ')[1]
           New-Item -ItemType Directory -Path dist | Out-Null
           $msi = (Join-Path (Resolve-Path -LiteralPath dist).Path "fliuno-v$version-windows-x64.msi")
-          wix build -arch x64 -d "FliunoVersion=$version" -d "BinDir=$bin" -out $msi packaging/windows/Fliuno.wxs
+          wix build -arch x64 -ext WixToolset.UI.wixext -d "FliunoVersion=$version" -d "BinDir=$bin" -out $msi packaging/windows/Fliuno.wxs
           python scripts/package_workbench.py $version --windows-bin $bin --native-package $msi --out dist
           "CANDIDATE_MSI=$msi" >> $env:GITHUB_ENV
           git rev-parse HEAD | Set-Content -LiteralPath dist/SOURCE-COMMIT.txt
@@ -96,6 +97,7 @@ jobs:
           apt-get install -y --no-install-recommends dpkg-dev python3
       - name: Build the Debian amd64 candidate
         run: |
+          wix extension add --global WixToolset.UI.wixext/6.0.2
           cargo build --locked --release -p fliuno-tui -p fliuno-app-server --bins
           version=$(target/release/fliuno --version | cut -d' ' -f2)
           git config --global --add safe.directory "$GITHUB_WORKSPACE"

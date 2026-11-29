@@ -133,9 +133,12 @@ fn chat_sends_native_request_and_reads_json_usage() {
     assert_eq!(body["reasoning_effort"], "high");
     assert_eq!(body["max_completion_tokens"], 128);
     assert_eq!(body["messages"][0]["role"], "system");
-    assert_eq!(
-        body["messages"][0]["content"],
-        fliuno_core::agent_instructions()
+    assert_wire_agent_prompt(
+        &body["messages"][0]["content"],
+        &fliuno_core::agent_instructions_for(&task, &[], true),
+        1,
+        7,
+        0,
     );
     assert_eq!(
         body["messages"][1],

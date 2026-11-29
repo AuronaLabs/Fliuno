@@ -130,7 +130,7 @@ impl Provider {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ModelSettings {
     pub provider: Provider,
@@ -300,7 +300,7 @@ impl ModelSettings {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BudgetSettings {
     pub window: ContextWindow,
@@ -309,14 +309,14 @@ pub struct BudgetSettings {
     pub provider_count: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
 pub enum ContextWindow {
     Tokens(u32),
     Discovery(Discovery),
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Discovery {
     Provider,

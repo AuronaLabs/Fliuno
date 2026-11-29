@@ -15,6 +15,7 @@ Usage: fliuno [--config PATH] [--model-profile ID] [--demo] [--workspace PATH] [
   --model-profile ID  Select a named model from the settings file
   --init-config      Create an editable settings template and exit
   --doctor           Check local configuration and paths without starting a service
+  --check-update     Check the latest stable release on GitHub and print the executable path
   --demo             Use the offline demonstration provider
   --workspace PATH   Folder to open (default: current directory)
   --db PATH          Workbench database (default: ~/.fliuno/state/workbench.db)
@@ -46,6 +47,7 @@ pub struct SetupOptions {
 pub enum Entry {
     Help,
     Version,
+    CheckUpdate,
     InitConfig(PathBuf),
     Setup(SetupOptions),
     Run(Options),
@@ -53,7 +55,7 @@ pub enum Entry {
 }
 
 impl Options {
-    pub fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Entry, String> {
+    pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Entry, String> {
         let (mut force_demo, mut init, mut workspace, mut database, mut server) =
             (false, false, None, None, None);
         let mut config = None;
@@ -61,6 +63,16 @@ impl Options {
         let mut server_args = Vec::new();
         let mut theme = None;
         let mut doctor = false;
+        let mut start_menu = false;
+        let mut args = args.peekable();
+        if args.peek().is_some_and(|arg| arg == "--check-update") {
+            args.next();
+            return if args.next().is_none() {
+                Ok(Entry::CheckUpdate)
+            } else {
+                Err("Run --check-update by itself".into())
+            };
+        }
         while let Some(arg) = args.next() {
             match arg.to_str() {
                 Some("--help" | "-h") => return Ok(Entry::Help),
@@ -75,6 +87,7 @@ impl Options {
                 }
                 Some("--init-config") => init = true,
                 Some("--doctor") => doctor = true,
+                Some("--start-menu") => start_menu = true,
                 Some("--workspace") => workspace = Some(read_path(&mut args, "--workspace")?),
                 Some("--db") => database = Some(read_path(&mut args, "--db")?),
                 Some("--server") => server = Some(read_path(&mut args, "--server")?),
@@ -166,6 +179,17 @@ impl Options {
         let server = server_or_default(server.or_else(|| settings.workbench.server.take()))?;
         let workspace = match workspace {
             Some(path) => path,
+            None if start_menu => {
+                let home = std::env::home_dir()
+                    .filter(|home| home.is_absolute())
+                    .ok_or("Cannot determine your home folder; run fliuno from a project folder")?;
+                let path = home.join("Fliuno Workspace");
+                if !doctor {
+                    std::fs::create_dir_all(&path)
+                        .map_err(|error| format!("Cannot create {}: {error}", path.display()))?;
+                }
+                path
+            }
             None => std::env::current_dir().map_err(|error| error.to_string())?,
         };
         let database = if let Some(path) = database.or_else(|| {
