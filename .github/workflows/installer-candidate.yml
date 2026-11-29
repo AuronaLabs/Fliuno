@@ -97,7 +97,6 @@ jobs:
           apt-get install -y --no-install-recommends dpkg-dev python3
       - name: Build the Debian amd64 candidate
         run: |
-          wix extension add --global WixToolset.UI.wixext/6.0.2
           cargo build --locked --release -p fliuno-tui -p fliuno-app-server --bins
           version=$(target/release/fliuno --version | cut -d' ' -f2)
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
