@@ -244,11 +244,12 @@ impl Http {
         self.context_budget.map(|budget| budget.max_output_tokens)
     }
 
-    /// Very small byte-budget profiles need room for schemas, user text and
-    /// tool results. Select once from the configured limit, not from history.
+    /// Byte-budget profiles with limited input need room for schemas, user text,
+    /// tool results and recent history alongside the full agent prompt. Keep
+    /// the choice stable across draft preview and scheduled generation.
     pub(crate) fn compact_agent_prompt(&self) -> bool {
         self.context_budget
-            .is_some_and(|budget| !budget.provider_count && budget.input_allowance <= 8 * 1024)
+            .is_some_and(|budget| !budget.provider_count && budget.input_allowance <= 24 * 1024)
     }
 
     pub fn configured_budget(&self) -> Option<fliuno_protocol::ModelBudget> {

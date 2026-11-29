@@ -26,7 +26,8 @@ $originalPath = $env:Path
 function Get-MsiValue([string] $package, [string] $query) {
     $database = $installer.OpenDatabase($package, 0)
     $view = $database.OpenView($query)
-    $view.Execute()
+    # COM returns an automation null; do not emit it alongside the value.
+    $null = $view.Execute()
     $record = $view.Fetch()
     if ($null -eq $record) { throw "No MSI row matched $query" }
     $record.StringData(1)
@@ -54,9 +55,10 @@ function Test-Installation([string] $directory, [string] $expected, [string] $so
     if ($productCode) {
         if (!(Test-Path -LiteralPath $shortcut)) { throw 'Start Menu shortcut is missing' }
         $advertisement = $installer.ShortcutTarget($shortcut)
-        $componentPath = $installer.ComponentPath($advertisement.StringData(1), $advertisement.StringData(3))
-        if ($advertisement.StringData(1) -ne $productCode -or $componentPath -ne "$directory\fliuno.exe") {
-            throw "Shortcut resolves to $componentPath for the wrong product or location"
+        $shortcutProduct = $advertisement.StringData(1)
+        $componentPath = $installer.ComponentPath($shortcutProduct, $advertisement.StringData(3))
+        if ($shortcutProduct -ne $productCode -or $componentPath -ne "$directory\fliuno.exe") {
+            throw "Shortcut points to $shortcutProduct at $componentPath; expected $productCode at $directory\fliuno.exe"
         }
         $arp = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$productCode"
         foreach ($record in @(
